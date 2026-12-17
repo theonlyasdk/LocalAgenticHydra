@@ -1,4 +1,4 @@
-function Start-LocalModelChatChatEase($Element, $Property, [double]$From, [double]$To, [int]$Milliseconds = 150) {
+﻿function Start-LocalModelChatChatEase($Element, $Property, [double]$From, [double]$To, [int]$Milliseconds = 150) {
     $animation = $null
     $Element.SetValue($Property, $To)
     if ([Windows.SystemParameters]::ClientAreaAnimation) {
@@ -116,16 +116,33 @@ function Receive-LocalModelChatVisibleText($Job, [bool]$Finished) {
 
 function Add-LocalModelChatVisibleText($Job, [string]$Text) {
     $elapsed = $Job.Clock.Elapsed.TotalMilliseconds
-    if (-not $Job.Run -or $elapsed - $Job.RunStarted -ge 115) {
-        $Job.Run = [Windows.Documents.Run]::new($Text)
-        $Job.RunStarted = $elapsed
-        if ($script:localModelChatSettings.TokenFade -and [Windows.SystemParameters]::ClientAreaAnimation) {
-            $ink = [Windows.Media.SolidColorBrush]::new([Windows.Media.Color]::FromRgb(236,242,250))
-            $Job.Run.Foreground = $ink
-            Start-LocalModelChatChatEase $ink ([Windows.Media.Brush]::OpacityProperty) 0.42 1.0 140
+    if (-not $Job.ShownBuffer) {
+        $Job | Add-Member -NotePropertyName 'ShownBuffer' -NotePropertyValue ([Text.StringBuilder]::new()) -Force
+        $Job | Add-Member -NotePropertyName 'LastMarkdownRender' -NotePropertyValue -1000.0 -Force
+    }
+    [void]$Job.ShownBuffer.Append($Text)
+    $shown = $Job.ShownBuffer.ToString()
+    Add-Member -InputObject $Job.Reply.Text -NotePropertyName 'Text' -NotePropertyValue $shown -Force
+
+    if ($elapsed - $Job.LastMarkdownRender -ge 120 -or $Text.Contains("`n")) {
+        $Job.Reply.Text.Document = ConvertTo-LocalModelChatMarkdownDocument $shown
+        $Job.LastMarkdownRender = $elapsed
+        $Job.Run = $null
+    } else {
+        $doc = $Job.Reply.Text.Document
+        $lastBlock = if ($doc.Blocks.Count -gt 0) { $doc.Blocks.LastBlock } else { $null }
+        if ($lastBlock -isnot [Windows.Documents.Paragraph]) {
+            $lastBlock = [Windows.Documents.Paragraph]::new()
+            $lastBlock.Margin = [Windows.Thickness]::new(0)
+            [void]$doc.Blocks.Add($lastBlock)
         }
-        $Job.Reply.Text.Inlines.Add($Job.Run)
-    } else { $Job.Run.Text += $Text }
+        if (-not $Job.Run) {
+            $Job.Run = [Windows.Documents.Run]::new($Text)
+            [void]$lastBlock.Inlines.Add($Job.Run)
+        } else {
+            $Job.Run.Text += $Text
+        }
+    }
     $Job.Reply.Copy.IsEnabled = $true
 }
 
@@ -196,6 +213,57 @@ function Get-LocalModelChatConversationUsage($Conversation) {
     return $rollup
 }
 
+function Update-LocalModelChatContextRing($View, $Used, $Limit, $Usage) {
+    $hasLimit = $Limit -gt 0
+    $hasUsed = $null -ne $Used
+    $ratio = if ($hasLimit -and $hasUsed) { [Math]::Max(0.0, [Math]::Min(1.0, [double]$Used / [double]$Limit)) } else { 0.0 }
+
+    if ($ratio -le 0) {
+        $View.ContextArc.Data = $null
+    } elseif ($ratio -ge 0.999) {
+        $View.ContextArc.Data = [Windows.Media.Geometry]::Parse('M 9.5,2 A 7.5,7.5 0 1 1 9.49,2 Z')
+    } else {
+        $angle = 2.0 * [Math]::PI * $ratio - ([Math]::PI / 2.0)
+        $x = (9.5 + 7.5 * [Math]::Cos($angle)).ToString('0.###', [Globalization.CultureInfo]::InvariantCulture)
+        $y = (9.5 + 7.5 * [Math]::Sin($angle)).ToString('0.###', [Globalization.CultureInfo]::InvariantCulture)
+        $large = if ($ratio -gt 0.5) { 1 } else { 0 }
+        $View.ContextArc.Data = [Windows.Media.Geometry]::Parse("M 9.5,2 A 7.5,7.5 0 $large 1 $x,$y")
+    }
+    $View.ContextArc.Stroke = if ($ratio -ge 0.9) { '#E66A6A' } elseif ($ratio -ge 0.75) { '#E8B84B' } else { '#6EB5FF' }
+
+    if ($hasLimit -and $hasUsed) {
+        $pct = 100.0 * $Used / $Limit
+        $View.ContextButton.ToolTip = 'Context usage: {0:N0} / {1:N0} tokens ({2:N1}%)' -f $Used, $Limit, $pct
+        $View.ContextPopupSummary.Text = '{0:N0} / {1:N0} tokens ({2:N1}%)' -f $Used, $Limit, $pct
+    } elseif ($hasLimit) {
+        $View.ContextButton.ToolTip = 'Context window: {0:N0} tokens (no requests yet)' -f $Limit
+        $View.ContextPopupSummary.Text = 'Window: {0:N0} tokens (no requests yet)' -f $Limit
+    } elseif ($hasUsed) {
+        $View.ContextButton.ToolTip = 'Context usage: {0:N0} tokens (window unavailable)' -f $Used
+        $View.ContextPopupSummary.Text = '{0:N0} tokens used (window unavailable)' -f $Used
+    } else {
+        $View.ContextButton.ToolTip = 'Context window unavailable'
+        $View.ContextPopupSummary.Text = 'Context window unavailable.'
+    }
+
+    $inputTotal = if ($Usage -and $null -ne $Usage.input) { [long]$Usage.input } else { 0L }
+    $cached = if ($Usage -and $null -ne $Usage.cached) { [long][Math]::Min($inputTotal, [long]$Usage.cached) } else { 0L }
+    $uncached = [Math]::Max(0L, $inputTotal - $cached)
+    $output = if ($Usage -and $null -ne $Usage.output) { [long]$Usage.output } else { 0L }
+    $free = if ($hasLimit) { [Math]::Max(0L, [long]$Limit - $uncached - $cached - $output) } else { 0L }
+
+    $View.ContextUncachedText.Text = if ($hasUsed) { '{0:N0}' -f $uncached } else { '—' }
+    $View.ContextCachedText.Text = if ($hasUsed) { '{0:N0}' -f $cached } else { '—' }
+    $View.ContextOutputText.Text = if ($hasUsed) { '{0:N0}' -f $output } else { '—' }
+    $View.ContextFreeText.Text = if ($hasLimit) { '{0:N0}' -f $free } else { '—' }
+
+    $View.ContextColInput.Width = [Windows.GridLength]::new([double]$uncached, 'Star')
+    $View.ContextColCached.Width = [Windows.GridLength]::new([double]$cached, 'Star')
+    $View.ContextColOutput.Width = [Windows.GridLength]::new([double]$output, 'Star')
+    $freeStar = if ($hasLimit) { [double]$free } elseif ($hasUsed) { 0.0 } else { 1.0 }
+    $View.ContextColFree.Width = [Windows.GridLength]::new($freeStar, 'Star')
+}
+
 function Update-LocalModelChatChatUsage($View, $Conversation) {
     $summary = Get-LocalModelChatConversationUsage $Conversation
     $View.InfoSize.Text = if ($summary.Bytes -ge 1MB) { 'Chat text: {0:N2} MiB' -f ($summary.Bytes / 1MB) }
@@ -220,6 +288,7 @@ function Update-LocalModelChatChatUsage($View, $Conversation) {
         $isConfigured = $active.ContextSource -eq 'configured'
     }
     $used = $recent.usage.total
+    Update-LocalModelChatContextRing $View $used $limit $recent.usage
     $showMeter = $limit -gt 0 -and $null -ne $used
     $View.InfoContextMeter.Visibility = if ($showMeter) { 'Visible' } else { 'Collapsed' }
     if ($showMeter) { $View.InfoContextMeter.Value = [Math]::Min(100, 100.0 * $used / $limit) }
@@ -249,7 +318,8 @@ function Update-LocalModelChatChatInfo {
     }
     if ($lastReply) {
         $view.InfoModel.Text = if ($lastReply.modelShortName) { $lastReply.modelShortName } else { $lastReply.modelName }
-        $view.InfoProvider.Text = if ($lastReply.provider -eq 'Local') { 'Local Model Chat local llama.cpp' }
+        $brand = if ($lastReply.runtimeBrand) { $lastReply.runtimeBrand } else { Get-LocalModelChatSelectedBrand $picker.SelectedItem }
+        $view.InfoProvider.Text = if ($lastReply.provider -eq 'Local') { "Local Model Chat local $brand" }
             elseif ($lastReply.provider) { $lastReply.provider } else { 'Provider unavailable' }
     } else {
         $view.InfoModel.Text = 'No model recorded'

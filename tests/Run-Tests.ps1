@@ -104,6 +104,7 @@ $folder = Join-Path $script:tempRoot 'data'
 . (Join-Path $repoRoot 'src/Common.ps1')
 . (Join-Path $repoRoot 'src/SettingsStore.ps1')
 . (Join-Path $repoRoot 'src/Gguf.ps1')
+. (Join-Path $repoRoot 'src/Server.ps1')
 
 $originalModelRoot = $env:LOCALMODELCHAT_MODEL_ROOT
 $originalCli = $env:LOCALMODELCHAT_OPENCODE_CLI
@@ -191,6 +192,15 @@ try {
         finally { $env:LOCALMODELCHAT_OPENCODE_CLI = $originalCli }
     }
 
+    Test-Case 'formats disk page usage with used and total sizes' {
+        Assert-Equal '2.0 / 8.0 GiB (25%)' (Format-LocalModelChatPageUsage 25 (8GB))
+    }
+
+    Test-Case 'clamps disk page usage and omits sizes when the page file is unknown' {
+        Assert-Equal '8.0 / 8.0 GiB (100%)' (Format-LocalModelChatPageUsage 140 (8GB))
+        Assert-Equal '25%' (Format-LocalModelChatPageUsage 25 0)
+    }
+
     Write-Output 'Settings'
     $script:localModelChatSettings = $originalSettings
 
@@ -239,6 +249,19 @@ try {
         Assert-Equal 'llama' $read.Metadata['general.architecture']
         Assert-Equal 'Test Model' $read.Metadata['general.name']
         Assert-Equal 131072 $read.Metadata['llama.context_length']
+    }
+
+    Test-Case 'skips large string arrays and keeps reading metadata' {
+        $path = Join-Path $ggufDir 'big-array.gguf'
+        $tokens = for ($index = 0; $index -lt 5000; $index++) { "token-$index" }
+        New-TestGguf -Path $path -Metadata @(
+            @{ Key = 'tokenizer.ggml.tokens'; Type = 9; Value = $tokens }
+            @{ Key = 'general.architecture'; Type = 8; Value = 'llama' }
+            @{ Key = 'llama.context_length'; Type = 4; Value = [uint32]4096 }
+        )
+        $read = Read-GgufMetadata $path
+        Assert-Equal 'llama' $read.Metadata['general.architecture']
+        Assert-Equal 4096 $read.Metadata['llama.context_length']
     }
 
     Test-Case 'rejects a non-GGUF file' {
@@ -389,6 +412,108 @@ try {
         New-TestHeader $first
         New-TestHeader (Join-Path $dir 'big-00002-of-00003.gguf')
         Assert-Equal $null (Get-ModelWeightBytes (Get-Item $first))
+    }
+
+    Write-Output 'Server arguments'
+
+    Test-Case 'returns BasinKV arguments for the bin-basinkv Bonsai runtime' {
+        $arguments = @(Get-LocalModelChatBasinKvArguments 'C:\runtime\bin-basinkv\llama-server.exe' 'C:\models\Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf')
+        Assert-Equal 11 $arguments.Count
+        Assert-Equal '--oasiskv' $arguments[0]
+        Assert-True ($arguments -contains '--oasiskv-index') 'Missing the BasinKV index flag.'
+        Assert-True ($arguments -contains 'sphere') 'Missing the Sphere index value.'
+        Assert-True ($arguments -contains 'wht_int4') 'Missing the WHT-INT4 host KV value.'
+    }
+
+    Test-Case 'returns no BasinKV arguments for a standard runtime' {
+        $arguments = @(Get-LocalModelChatBasinKvArguments 'C:\runtime\llama-server.exe' 'C:\models\Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf')
+        Assert-Equal 0 $arguments.Count
+    }
+
+    Test-Case 'returns no BasinKV arguments for a non-Bonsai model' {
+        $arguments = @(Get-LocalModelChatBasinKvArguments 'C:\runtime\bin-basinkv\llama-server.exe' 'C:\models\qwen3-8b-q4_k_m.gguf')
+        Assert-Equal 0 $arguments.Count
+    }
+
+    Test-Case 'reports the BasinKV runtime brand for a Bonsai model on the bin-basinkv build' {
+        $brand = Get-LocalModelChatRuntimeBrand 'C:\runtime\bin-basinkv\llama-server.exe' 'C:\models\Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf' 'CUDA0'
+        Assert-Equal 'BasinKV' $brand
+    }
+
+    Test-Case 'keeps the llama.cpp brand for a standard runtime' {
+        $brand = Get-LocalModelChatRuntimeBrand 'C:\runtime\llama-server.exe' 'C:\models\Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf' 'CUDA0'
+        Assert-Equal 'llama.cpp' $brand
+    }
+
+    Test-Case 'keeps the llama.cpp brand for a non-Bonsai model on the bin-basinkv build' {
+        $brand = Get-LocalModelChatRuntimeBrand 'C:\runtime\bin-basinkv\llama-server.exe' 'C:\models\qwen3-8b-q4_k_m.gguf' 'CUDA0'
+        Assert-Equal 'llama.cpp' $brand
+    }
+
+    Test-Case 'keeps the llama.cpp brand for CPU-only and vision projector runs' {
+        $cpu = Get-LocalModelChatRuntimeBrand 'C:\runtime\bin-basinkv\llama-server.exe' 'C:\models\Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf' 'none'
+        $mmproj = Get-LocalModelChatRuntimeBrand 'C:\runtime\bin-basinkv\llama-server.exe' 'C:\models\Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf' 'CUDA0' -Mmproj
+        Assert-Equal 'llama.cpp' $cpu
+        Assert-Equal 'llama.cpp' $mmproj
+    }
+
+    Write-Output 'Process cleanup'
+
+    Test-Case 'stops tracked server and client processes' {
+        $server = Start-Process cmd.exe -ArgumentList '/c', 'ping -n 30 127.0.0.1 > nul' -PassThru -WindowStyle Hidden
+        $client = Start-Process cmd.exe -ArgumentList '/c', 'ping -n 30 127.0.0.1 > nul' -PassThru -WindowStyle Hidden
+        $script:server = $server
+        $script:client = $client
+        try {
+            Stop-Gemma
+            Assert-True ($server.WaitForExit(3000)) 'The server process was not stopped.'
+            Assert-True ($client.WaitForExit(3000)) 'The client process was not stopped.'
+            Assert-Equal $null $script:server
+            Assert-Equal $null $script:client
+        } finally {
+            Stop-LocalModelChatProcessTree $server
+            Stop-LocalModelChatProcessTree $client
+            $script:server = $null
+            $script:client = $null
+        }
+    }
+
+    Test-Case 'kills child processes along with the server' {
+        $code = '$child = Start-Process cmd.exe -ArgumentList "/c ping -n 30 127.0.0.1 > nul" -PassThru -WindowStyle Hidden; Start-Sleep -Seconds 30'
+        $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))
+        $parent = Start-Process powershell.exe -ArgumentList '-NoProfile', '-EncodedCommand', $encoded -PassThru -WindowStyle Hidden
+        $child = $null
+        try {
+            for ($attempt = 0; $attempt -lt 50 -and -not $child; $attempt++) {
+                Start-Sleep -Milliseconds 100
+                $child = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($parent.Id) AND Name = 'cmd.exe'" -ErrorAction SilentlyContinue |
+                    Select-Object -First 1
+            }
+            Assert-True ($null -ne $child) 'The test child process did not start.'
+            Stop-LocalModelChatProcessTree $parent
+            Assert-True ($parent.WaitForExit(3000)) 'The parent process was not stopped.'
+            $childProcess = Get-Process -Id $child.ProcessId -ErrorAction SilentlyContinue
+            if ($childProcess) {
+                Assert-True ($childProcess.WaitForExit(3000)) 'The child process was not stopped.'
+            }
+        } finally {
+            Stop-LocalModelChatProcessTree $parent
+            if ($child) { Stop-Process -Id $child.ProcessId -Force -ErrorAction SilentlyContinue }
+        }
+    }
+
+    Test-Case 'kills attached processes when the cleanup job closes' {
+        $process = Start-Process cmd.exe -ArgumentList '/c', 'ping -n 30 127.0.0.1 > nul' -PassThru -WindowStyle Hidden
+        try {
+            Add-LocalModelChatProcessToJob $process
+            Assert-True ($script:processJob -ne [IntPtr]::Zero) 'The cleanup job was not created.'
+            Close-LocalModelChatProcessJob
+            Assert-True ($process.WaitForExit(3000)) 'Closing the cleanup job did not stop the process.'
+            Assert-Equal ([IntPtr]::Zero) $script:processJob
+        } finally {
+            Stop-LocalModelChatProcessTree $process
+            Close-LocalModelChatProcessJob
+        }
     }
 } finally {
     $env:LOCALMODELCHAT_MODEL_ROOT = $originalModelRoot

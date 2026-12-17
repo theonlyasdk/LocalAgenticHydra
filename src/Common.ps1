@@ -98,3 +98,48 @@ function Resolve-LocalModelChatTunedModelPath {
     if ($configured) { return [IO.Path]::GetFullPath($configured) }
     return (Join-Path $script:modelRoot 'AtomicChat\gemma-4-26B-A4B-it-Q4_K_M\model.gguf')
 }
+
+function Format-LocalModelChatPageUsage([double]$Percent, [long]$TotalBytes) {
+    $value = [Math]::Max(0, [Math]::Min(100, $Percent))
+    if ($TotalBytes -gt 0) {
+        return '{0:N1} / {1:N1} GiB ({2:N0}%)' -f ($TotalBytes * $value / 100 / 1GB), ($TotalBytes / 1GB), $value
+    }
+    return '{0:N0}%' -f $value
+}
+
+function Initialize-LocalModelChatSmoothScroller {
+    if ('LocalModelChatSmoothScroller' -as [type]) { return $true }
+    try {
+        $src = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'SmoothScroll.cs'))
+        $refs = @(
+            'System.Core.dll'
+            [Windows.Window].Assembly.Location
+            [Windows.Media.Visual].Assembly.Location
+            [Windows.DependencyObject].Assembly.Location
+            [System.Xaml.XamlReader].Assembly.Location
+        ) | Select-Object -Unique
+        Add-Type -TypeDefinition $src -ReferencedAssemblies $refs -ErrorAction Stop
+        [LocalModelChatSmoothScroller]::IsEnabled = [Func[bool]]{
+            [bool]($script:localModelChatSettings -and $script:localModelChatSettings.SmoothScroll)
+        }
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+function Enable-LocalModelChatSmoothScroll($Window) {
+    if (-not $Window) { return }
+    if ('LocalModelChatSmoothScroller' -as [type]) {
+        [LocalModelChatSmoothScroller]::Attach($Window)
+        return
+    }
+    $Window.Add_ContentRendered({
+        param($sender, $eventArgs)
+        if ($sender._smoothScrollAttached) { return }
+        Add-Member -InputObject $sender -NotePropertyName '_smoothScrollAttached' -NotePropertyValue $true -Force
+        if (Initialize-LocalModelChatSmoothScroller) {
+            [LocalModelChatSmoothScroller]::Attach($sender)
+        }
+    })
+}

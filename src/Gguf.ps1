@@ -59,6 +59,16 @@ function Skip-GgufValue([IO.BinaryReader]$Reader, [uint32]$Type) {
                 $size = [long]$script:ggufFixedSizes[[int]$elementType] * $count
                 Assert-GgufBytes $Reader $size
                 [void]$Reader.BaseStream.Seek($size, [IO.SeekOrigin]::Current)
+            } elseif ($elementType -eq 8) {
+                if ($count -gt 50000000) { throw 'The GGUF metadata contains an oversized array.' }
+                $stream = $Reader.BaseStream
+                $streamLength = $stream.Length
+                for ($index = 0; $index -lt $count; $index++) {
+                    if ($streamLength - $stream.Position -lt 8) { throw 'The GGUF file ended unexpectedly.' }
+                    [long]$length = $Reader.ReadUInt64()
+                    if ($length -gt 1MB -or $length -gt ($streamLength - $stream.Position)) { throw 'The GGUF file ended unexpectedly.' }
+                    [void]$stream.Seek($length, [IO.SeekOrigin]::Current)
+                }
             } else {
                 if ($count -gt 50000000) { throw 'The GGUF metadata contains an oversized array.' }
                 for ($index = 0; $index -lt $count; $index++) { Skip-GgufValue $Reader $elementType }

@@ -137,6 +137,7 @@ function Set-LocalModelChatLaunchDefaults([switch]$SkipLan) {
 function Open-LocalModelChatSettings {
     [xml]$markup = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Settings.xaml'))
     $dialog = [Windows.Markup.XamlReader]::Load([System.Xml.XmlNodeReader]::new($markup))
+    Enable-LocalModelChatSmoothScroll $dialog
     $dialog.Resources.MergedDictionaries.Add($window.Resources)
     foreach ($iconName in 'box','folder-open','refresh-cw','trash-2') {
         $dialog.Resources.Add("Icon-$iconName", $script:localModelChatIcons[$iconName])
@@ -150,7 +151,7 @@ function Open-LocalModelChatSettings {
     foreach ($name in 'RuntimeSource','RuntimePath','BrowseRuntime','RuntimeDevice','RuntimePackage','InstallRuntime','RuntimeSummary',
         'ChatServer','ExternalFields','ProviderHint','ProviderTitle','ProviderFeatures','ProviderPerformance','ProviderSample','ProviderDocs',
         'ServerUrl','ServerModel','ServerKey','ForgetKey','KeyHint','LoadModels','RemoteModels',
-        'ReplyTokens','Temperature','AutoTitles','TokenFade','ChatAutoStart','SendShortcut','DefaultContext','DefaultThreads','DefaultBatch','DefaultHeadroom','DefaultLan',
+        'ReplyTokens','Temperature','AutoTitles','TokenFade','SmoothScroll','ChatAutoStart','SendShortcut','DefaultContext','DefaultThreads','DefaultBatch','DefaultHeadroom','DefaultLan',
         'ManagedModels','ManagedModelsEmpty','ManagedModelCount','ManageGetModels','ManageRefresh','ThinkingRandom','ThinkingPatterns',
         'ModelsPath','AppDataPath','RuntimeFolderPath','SettingsModelsFolder','SettingsChooseModels','SettingsDataFolder','SettingsRuntimeFolder','SettingsAppLog',
         'ExportSettings','RestoreSettings','SaveSettings','SettingsStatus') { $ui[$name] = $dialog.FindName($name) }
@@ -182,7 +183,7 @@ function Open-LocalModelChatSettings {
     if ($ui.RuntimeDevice.SelectedIndex -lt 0) { $ui.RuntimeDevice.SelectedIndex = 0 }
     $ui.RuntimePackage.ItemsSource = @('CPU', 'Vulkan GPU')
     $ui.RuntimePackage.SelectedIndex = [Math]::Max(0, [array]::IndexOf($packages, $original.RuntimePackage))
-    $ui.ChatServer.ItemsSource = @('Local Model Chat local llama.cpp') + @(foreach ($name in $providers[1..($providers.Count - 2)]) {
+    $ui.ChatServer.ItemsSource = @("Local Model Chat local $(Get-LocalModelChatSelectedBrand $picker.SelectedItem)") + @(foreach ($name in $providers[1..($providers.Count - 2)]) {
         if ($localModelChatProviderDetails[$name].Label) { $localModelChatProviderDetails[$name].Label } else { $name }
     }) + @('Custom OpenAI-compatible server')
     $ui.ChatServer.SelectedIndex = [Math]::Max(0, [array]::IndexOf($providers, $original.ChatServer))
@@ -201,7 +202,7 @@ function Open-LocalModelChatSettings {
         $ui[$name].Text = [string]$original[$name]
         Set-LocalModelChatTextMenu $ui[$name]
     }
-    foreach ($name in 'AutoTitles','TokenFade','DefaultLan') { $ui[$name].IsChecked = [bool]$original[$name] }
+    foreach ($name in 'AutoTitles','TokenFade','SmoothScroll','DefaultLan') { $ui[$name].IsChecked = [bool]$original[$name] }
     $ui.ModelsPath.Text = $modelRoot
     $ui.AppDataPath.Text = $folder
     $ui.RuntimeFolderPath.Text = $localModelChatRuntimeRoot
@@ -540,7 +541,7 @@ function Open-LocalModelChatSettings {
             $next.DefaultThreads = Read-SettingsInteger 'DefaultThreads' 'CPU threads' 1 256 -Optional
             $next.DefaultBatch = Read-SettingsInteger 'DefaultBatch' 'Prompt batch size' 1 8192 -Optional
             $next.DefaultHeadroom = Read-SettingsInteger 'DefaultHeadroom' 'VRAM headroom' 0 8192 -Optional
-            foreach ($name in 'AutoTitles','TokenFade','DefaultLan') { $next[$name] = [bool]$ui[$name].IsChecked }
+            foreach ($name in 'AutoTitles','TokenFade','SmoothScroll','DefaultLan') { $next[$name] = [bool]$ui[$name].IsChecked }
             $next.ModelRoot = if ($state.ModelRoot -ne $modelRoot) { $state.ModelRoot } else { $original.ModelRoot }
             Save-LocalModelChatSettings $next
             if ($next.ModelRoot -ne $original.ModelRoot) {
@@ -552,7 +553,7 @@ function Open-LocalModelChatSettings {
             if ('DefaultContext','DefaultThreads','DefaultBatch','DefaultHeadroom','DefaultLan' | Where-Object { $next[$_] -ne $original[$_] }) {
                 Set-LocalModelChatLaunchDefaults
             }
-            Update-LocalModelChatChatControls
+            if ($script:chatLocalModelChat) { Update-LocalModelChatChatControls }
             $dialog.Close()
         } catch { $ui.SettingsStatus.Text = $_.Exception.Message }
     })
@@ -620,11 +621,3 @@ function Open-LocalModelChatSettings {
     $poll.Start()
     try { [void]$dialog.ShowDialog() } finally { $poll.Stop() }
 }
-
-Set-LocalModelChatLaunchDefaults
-$settingsButton = $window.FindName('LocalModelChatSettings')
-$settingsButton.Content = New-LocalModelChatIcon 'settings' 20 '#BCD2EC'
-$settingsButton.Add_Click({
-    try { Open-LocalModelChatSettings }
-    catch { $status.Text = $_.Exception.Message }
-})

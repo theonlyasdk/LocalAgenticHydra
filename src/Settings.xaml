@@ -141,6 +141,7 @@
                         <TextBox x:Name="Temperature" Height="34" Tag="Server default" AutomationProperties.Name="Temperature"/>
                         <CheckBox x:Name="AutoTitles" Content="Generate conversation titles automatically" Margin="0,13,0,0"/>
                         <CheckBox x:Name="TokenFade" Content="Fade in streaming text" Margin="0,8,0,0"/>
+                        <CheckBox x:Name="SmoothScroll" Content="Smooth scrolling" Margin="0,8,0,0"/>
                         <TextBlock Text="When sending with the local server stopped" Style="{StaticResource SettingLabel}" Margin="0,14,0,5"/>
                         <ComboBox x:Name="ChatAutoStart" Style="{DynamicResource DarkDropdown}" AutomationProperties.Name="Start local server when sending"/>
                         <TextBlock Text="Send shortcut" Style="{StaticResource SettingLabel}" Margin="0,14,0,5"/>

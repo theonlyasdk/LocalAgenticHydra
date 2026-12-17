@@ -3,7 +3,8 @@ param(
     [switch]$Check,
     [switch]$SkipClient,
     [string]$ModelPath,
-    [switch]$Version
+    [switch]$Version,
+    [switch]$Hidden
 )
 $ErrorActionPreference = 'Stop'
 $folder = Join-Path (Join-Path $env:LOCALAPPDATA 'ASDK') 'Local Model Chat'
@@ -13,6 +14,14 @@ $workspace = Join-Path $folder 'Workspace'
 
 if ($Version) {
     "$($script:appName) $($script:appVersion)"
+    return
+}
+
+if (-not ($Hidden -or $Check -or $Version)) {
+    # Detach the GUI from the console so closing or hiding the terminal cannot stop the app.
+    Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList @(
+        '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', (ConvertTo-ProcessArgument $PSCommandPath), '-Hidden'
+    )
     return
 }
 
@@ -40,8 +49,56 @@ if (Test-Path -LiteralPath $legacyFolder) {
 
 $script:modelRoot = Resolve-LocalModelChatModelRoot
 $script:tunedModelPath = Resolve-LocalModelChatTunedModelPath
-$script:cliPath = Find-OpenCodeCli
+$script:cliPath = $null
+if ($Check) { $script:cliPath = Find-OpenCodeCli }
 $modelRoot = $script:modelRoot
+$script:loadedModules = @{}
+$script:loadingModules = @{}
+$script:moduleDependencies = @{
+    SyntaxHighlighter = @()
+    Markdown          = @('SyntaxHighlighter')
+    Thinking          = @()
+    PromptLibrary     = @()
+    ChatVirtualizer   = @()
+    Chat              = @('Thinking', 'Markdown', 'ChatVirtualizer', 'PromptLibrary')
+    Downloader        = @()
+    ModelLibrary      = @('Downloader')
+    Settings          = @('Thinking', 'Downloader', 'ModelLibrary')
+}
+function Import-LocalModelChatModule([string]$Name) {
+    if ($script:loadedModules[$Name] -or $script:loadingModules[$Name]) { return }
+    $script:loadingModules[$Name] = $true
+    try {
+        foreach ($dep in @($script:moduleDependencies[$Name])) {
+            Import-LocalModelChatModule $dep
+        }
+        $beforeFuncs = @{}
+        foreach ($fn in Get-ChildItem Function:\) { $beforeFuncs[$fn.Name] = $fn.ScriptBlock }
+        $beforeVars = @{}
+        foreach ($v in Get-Variable -Scope Local) { $beforeVars[$v.Name] = $true }
+
+        $path = Join-Path $PSScriptRoot "src/$Name.ps1"
+        . $path
+
+        $skipVars = @('beforeFuncs', 'beforeVars', 'fn', 'v', 'Name', 'dep', 'path', 'skipVars',
+            'PSScriptRoot', 'PSCommandPath', 'MyInvocation', 'ExecutionContext', 'PSBoundParameters',
+            'args', 'input', 'this', 'PSItem', '_', 'Error')
+        foreach ($fn in Get-ChildItem Function:\) {
+            if (-not $beforeFuncs.ContainsKey($fn.Name) -or $beforeFuncs[$fn.Name] -ne $fn.ScriptBlock) {
+                Set-Item -Path "Function:\script:$($fn.Name)" -Value $fn.ScriptBlock
+            }
+        }
+        foreach ($v in Get-Variable -Scope Local) {
+            if ($beforeVars.ContainsKey($v.Name) -or ($skipVars -contains $v.Name)) { continue }
+            $ro = [Management.Automation.ScopedItemOptions]::ReadOnly -bor [Management.Automation.ScopedItemOptions]::Constant
+            if (($v.Options -band $ro) -ne 0) { continue }
+            Set-Variable -Name $v.Name -Value $v.Value -Scope Script
+        }
+        $script:loadedModules[$Name] = $true
+    } finally {
+        $script:loadingModules.Remove($Name)
+    }
+}
 
 if ($Check) {
     try {
@@ -97,6 +154,7 @@ Add-Type -AssemblyName PresentationFramework
 Add-Type -AssemblyName System.Windows.Forms
 [xml]$markup = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'src/Launcher.xaml'))
 $window = [Windows.Markup.XamlReader]::Load([System.Xml.XmlNodeReader]::new($markup))
+Enable-LocalModelChatSmoothScroll $window
 $window.Icon = [Windows.Media.Imaging.BitmapFrame]::Create([uri](Join-Path $PSScriptRoot 'assets/LocalModelChat.ico'))
 . (Join-Path $PSScriptRoot 'src/Lucide.ps1')
 . (Join-Path $PSScriptRoot 'src/Dialogs.ps1')
@@ -153,6 +211,11 @@ $launcherContent.Add_SizeChanged({
 $status = $window.FindName('Status')
 $start = $window.FindName('StartButton')
 $startServer = $window.FindName('StartServerButton')
+
+function Get-SelectedRuntimeNoun {
+    if ((Get-LocalModelChatSelectedBrand $picker.SelectedItem) -eq 'BasinKV') { return 'BasinKV' }
+    return 'llama-server'
+}
 $logButton = $window.FindName('LogButton')
 $copyApiUrl = $window.FindName('CopyApiUrl')
 $librarySummary = $window.FindName('LibrarySummary')
@@ -180,12 +243,16 @@ $aboutButton.Add_Click({
     [void]$dialog.ShowDialog()
 })
 $memory = $window.FindName('Memory')
-$bar = $window.FindName('MemoryBar')
+$gpuMemoryLine = $window.FindName('GpuMemoryLine')
+$gpuUsageLabel = $window.FindName('GpuUsageLabel')
+$gpuUsageLine = $window.FindName('GpuUsageLine')
 $ramBar = $window.FindName('RamBar')
 $ramLabel = $window.FindName('RamLabel')
 $ramPressure = $window.FindName('RamPressure')
-$cpuBar = $window.FindName('CpuBar')
+$cpuUsageLine = $window.FindName('CpuUsageLine')
 $cpuLabel = $window.FindName('CpuLabel')
+$pageBar = $window.FindName('PageBar')
+$pageLabel = $window.FindName('PageLabel')
 $decodeSpeed = $window.FindName('DecodeSpeed')
 $picker = $window.FindName('ModelPicker')
 $browse = $window.FindName('BrowseButton')
@@ -281,7 +348,7 @@ if ($rememberedPath -and -not $rememberedModel -and (Test-Path -LiteralPath $rem
 if ($rememberedModel) { $picker.SelectedItem = $rememberedModel }
 elseif ($picker.Items.Count) { $picker.SelectedIndex = 0 }
 else { $status.Text = 'No models found. Use Browse to select a GGUF file.' }
-$nvidia = Get-Command nvidia-smi.exe -ErrorAction SilentlyContinue
+$nvidia = $null
 
 function Update-ModelMemory {
     $file = if ($picker.SelectedItem) {
@@ -322,7 +389,9 @@ function Update-Buttons {
     $start.IsEnabled = ($picker.SelectedItem -and -not $script:server) -or ($script:ready -and (-not $script:client -or $script:client.HasExited))
     $startServer.IsEnabled = [bool]($picker.SelectedItem -or $script:server)
     $startServer.Content = if ($script:server) { 'Stop Server' } else { 'Start Server Only' }
-    $startServer.ToolTip = if ($script:server) { 'Stop llama.cpp and free model memory.' } else { 'Start the llama.cpp API with the selected model.' }
+    $startServer.ToolTip = if ($script:server) { "Stop $($script:runtimeBrand) and free model memory." } else { "Start the $(Get-LocalModelChatSelectedBrand $picker.SelectedItem) API with the selected model." }
+    $serverMenu.Header = "$(Get-LocalModelChatSelectedBrand $picker.SelectedItem) server details"
+    [Windows.Automation.AutomationProperties]::SetName($serverDetails, "$(Get-LocalModelChatSelectedBrand $picker.SelectedItem) connection details")
     $start.Content = if ($script:ready) { 'Open OpenCode CLI' } else { 'Start Model and OpenCode' }
     $logButton.IsEnabled = $script:log -and (Test-Path -LiteralPath $script:log)
     $copyApiUrl.IsEnabled = $script:ready
@@ -362,6 +431,7 @@ $serverMenu.Add_Collapsed({ $serverDetails.Clear() })
 $picker.Add_SelectionChanged({
     Update-ModelMemory
     Update-Buttons
+    if (-not $script:server) { $status.Text = "Ready to start $(Get-SelectedRuntimeNoun)." }
     if ($picker.SelectedItem -and $picker.SelectedItem.Path -ne $script:localModelChatSettings.LastModelPath) {
         $next = $script:localModelChatSettings.Clone()
         $next.LastModelPath = $picker.SelectedItem.Path
@@ -383,19 +453,48 @@ $browse.Add_Click({
                 Update-LibrarySummary
             }
             $picker.SelectedItem = $entry
-            $status.Text = 'Ready to start llama-server.'
+            $status.Text = "Ready to start $(Get-SelectedRuntimeNoun)."
         } catch { $status.Text = $_.Exception.Message }
     }
 })
 Update-ModelMemory
 Update-LibrarySummary
 Update-Buttons
+if ($picker.SelectedItem -and -not $script:server) { $status.Text = "Ready to start $(Get-SelectedRuntimeNoun)." }
 
-. (Join-Path $PSScriptRoot 'src/Downloader.ps1')
+function Set-LocalModelChatLaunchDefaults([switch]$SkipLan) {
+    $window.FindName('ContextSize').Text = [string]$script:localModelChatSettings.DefaultContext
+    $window.FindName('Threads').Text = [string]$script:localModelChatSettings.DefaultThreads
+    $window.FindName('BatchSize').Text = [string]$script:localModelChatSettings.DefaultBatch
+    $window.FindName('Headroom').Text = [string]$script:localModelChatSettings.DefaultHeadroom
+    if (-not $SkipLan -and -not $script:server) { $lanAccess.IsChecked = [bool]$script:localModelChatSettings.DefaultLan }
+}
+Set-LocalModelChatLaunchDefaults
+
+$downloadButton.Add_Click({
+    try {
+        Import-LocalModelChatModule 'Downloader'
+        Show-ModelDownloadDialog
+    } catch { $status.Text = $_.Exception.Message }
+})
+$window.FindName('OpenChat').Add_Click({
+    try {
+        Import-LocalModelChatModule 'Chat'
+        Open-LocalModelChatChat
+    } catch { $status.Text = $_.Exception.Message }
+})
+$settingsButton = $window.FindName('LocalModelChatSettings')
+$settingsButton.Content = New-LocalModelChatIcon 'settings' 20 '#BCD2EC'
+$settingsButton.Add_Click({
+    try {
+        Import-LocalModelChatModule 'Settings'
+        Open-LocalModelChatSettings
+    } catch { $status.Text = $_.Exception.Message }
+})
 
 function Confirm-LocalModelChatLanAccess {
     if (-not $lanAccess.IsChecked -or $script:lanAcknowledged) { return $true }
-    $message = 'llama-server will listen on every network interface so other devices can reach the API. Anyone on this network with the API key shown in the server details can use the model.' +
+    $message = "$(Get-SelectedRuntimeNoun) will listen on every network interface so other devices can reach the API. Anyone on this network with the API key shown in the server details can use the model." +
         [Environment]::NewLine + [Environment]::NewLine +
         'The API uses HTTP without encryption. Enable it only on a trusted network.'
     $choice = Show-LocalModelChatDialog -Owner $window -Title 'Allow LAN access?' -Message $message -Accept 'Allow LAN access' -Cancel 'Keep local only'
@@ -436,7 +535,7 @@ $startServer.Add_Click({
     try {
         if ($script:server) {
             Stop-Gemma
-            $status.Text = 'llama-server stopped.'
+            $status.Text = "$(Get-SelectedRuntimeNoun) stopped."
         } else { Start-SelectedModel }
     }
     catch { $status.Text = $_.Exception.Message }
@@ -447,29 +546,136 @@ $logButton.Add_Click({
     catch { $status.Text = $_.Exception.Message }
 })
 
-. (Join-Path $PSScriptRoot 'src/Thinking.ps1')
-. (Join-Path $PSScriptRoot 'src/Chat.ps1')
-. (Join-Path $PSScriptRoot 'src/ModelLibrary.ps1')
-. (Join-Path $PSScriptRoot 'src/Settings.ps1')
+# Modules above are lazy-loaded on first click via Import-LocalModelChatModule.
+
+$gpuMemoryShimmer = $window.FindName('GpuMemoryShimmer')
+$gpuUsageShimmer = $window.FindName('GpuUsageShimmer')
+$ramBarShimmer = $window.FindName('RamBarShimmer')
+$cpuUsageShimmer = $window.FindName('CpuUsageShimmer')
+$pageBarShimmer = $window.FindName('PageBarShimmer')
+$shimmerTransform = [Windows.Media.TranslateTransform]::new(-1, 0)
+$shimmerBrush = [Windows.Media.LinearGradientBrush]::new()
+$shimmerBrush.StartPoint = [Windows.Point]::new(0, 0)
+$shimmerBrush.EndPoint = [Windows.Point]::new(1, 0)
+[void]$shimmerBrush.GradientStops.Add([Windows.Media.GradientStop]::new([Windows.Media.Color]::FromArgb(0, 119, 185, 254), 0.0))
+[void]$shimmerBrush.GradientStops.Add([Windows.Media.GradientStop]::new([Windows.Media.Color]::FromArgb(54, 170, 214, 255), 0.5))
+[void]$shimmerBrush.GradientStops.Add([Windows.Media.GradientStop]::new([Windows.Media.Color]::FromArgb(0, 119, 185, 254), 1.0))
+$shimmerBrush.RelativeTransform = $shimmerTransform
+foreach ($ov in @($gpuMemoryShimmer, $gpuUsageShimmer, $ramBarShimmer, $cpuUsageShimmer, $pageBarShimmer)) {
+    if ($ov) { $ov.Background = $shimmerBrush }
+}
+function Start-TelemetryShimmer {
+    $anim = [Windows.Media.Animation.DoubleAnimation]::new(-1.0, 1.0, [Windows.Duration]::new([TimeSpan]::FromMilliseconds(1150)))
+    $anim.RepeatBehavior = [Windows.Media.Animation.RepeatBehavior]::Forever
+    $shimmerTransform.BeginAnimation([Windows.Media.TranslateTransform]::XProperty, $anim)
+}
+function Stop-TelemetryShimmer($Overlay) {
+    if (-not $Overlay -or $Overlay.Visibility -eq 'Collapsed') { return }
+    $Overlay.Visibility = 'Collapsed'
+    if ($gpuMemoryShimmer.Visibility -eq 'Collapsed' -and
+        $gpuUsageShimmer.Visibility -eq 'Collapsed' -and
+        $ramBarShimmer.Visibility -eq 'Collapsed' -and
+        $cpuUsageShimmer.Visibility -eq 'Collapsed' -and
+        $pageBarShimmer.Visibility -eq 'Collapsed') {
+        $shimmerTransform.BeginAnimation([Windows.Media.TranslateTransform]::XProperty, $null)
+    }
+}
+Start-TelemetryShimmer
 
 $ramInfo = $null
-try {
-    Add-Type -AssemblyName Microsoft.VisualBasic
-    $ramInfo = [Microsoft.VisualBasic.Devices.ComputerInfo]::new()
-} catch { $ramLabel.Text = 'Unavailable' }
-
-$cpuCounter = $null
-try {
-    $cpuCounter = [Diagnostics.PerformanceCounter]::new('Processor', '% Processor Time', '_Total', $true)
-    [void]$cpuCounter.NextValue()
-} catch {
-    if ($cpuCounter) { $cpuCounter.Dispose(); $cpuCounter = $null }
-    $cpuLabel.Text = 'Unavailable'
+$gpuMemoryShimmer = $window.FindName('GpuMemoryShimmer')
+$gpuUsageShimmer = $window.FindName('GpuUsageShimmer')
+$ramBarShimmer = $window.FindName('RamBarShimmer')
+$cpuUsageShimmer = $window.FindName('CpuUsageShimmer')
+$pageBarShimmer = $window.FindName('PageBarShimmer')
+$shimmerTransform = [Windows.Media.TranslateTransform]::new(-1, 0)
+$shimmerBrush = [Windows.Media.LinearGradientBrush]::new()
+$shimmerBrush.StartPoint = [Windows.Point]::new(0, 0)
+$shimmerBrush.EndPoint = [Windows.Point]::new(1, 0)
+[void]$shimmerBrush.GradientStops.Add([Windows.Media.GradientStop]::new([Windows.Media.Color]::FromArgb(0, 119, 185, 254), 0.0))
+[void]$shimmerBrush.GradientStops.Add([Windows.Media.GradientStop]::new([Windows.Media.Color]::FromArgb(54, 170, 214, 255), 0.5))
+[void]$shimmerBrush.GradientStops.Add([Windows.Media.GradientStop]::new([Windows.Media.Color]::FromArgb(0, 119, 185, 254), 1.0))
+$shimmerBrush.RelativeTransform = $shimmerTransform
+foreach ($ov in @($gpuMemoryShimmer, $gpuUsageShimmer, $ramBarShimmer, $cpuUsageShimmer, $pageBarShimmer)) {
+    if ($ov) { $ov.Background = $shimmerBrush }
 }
+function Start-TelemetryShimmer {
+    $anim = [Windows.Media.Animation.DoubleAnimation]::new(-1.0, 1.0, [Windows.Duration]::new([TimeSpan]::FromMilliseconds(1150)))
+    $anim.RepeatBehavior = [Windows.Media.Animation.RepeatBehavior]::Forever
+    $shimmerTransform.BeginAnimation([Windows.Media.TranslateTransform]::XProperty, $anim)
+}
+function Stop-TelemetryShimmer($Overlay) {
+    if (-not $Overlay -or $Overlay.Visibility -eq 'Collapsed') { return }
+    $Overlay.Visibility = 'Collapsed'
+    if ($gpuMemoryShimmer.Visibility -eq 'Collapsed' -and
+        $gpuUsageShimmer.Visibility -eq 'Collapsed' -and
+        $ramBarShimmer.Visibility -eq 'Collapsed' -and
+        $cpuUsageShimmer.Visibility -eq 'Collapsed' -and
+        $pageBarShimmer.Visibility -eq 'Collapsed') {
+        $shimmerTransform.BeginAnimation([Windows.Media.TranslateTransform]::XProperty, $null)
+    }
+}
+Start-TelemetryShimmer
+
+$ramInfo = $null
+$cpuCounter = $null
+$pageCounter = $null
+$pageTotalBytes = 0L
+function Initialize-SystemMeters {
+    try {
+        Add-Type -AssemblyName Microsoft.VisualBasic
+        $script:ramInfo = [Microsoft.VisualBasic.Devices.ComputerInfo]::new()
+    } catch {
+        $ramLabel.Text = 'Unavailable'
+        Stop-TelemetryShimmer $ramBarShimmer
+    }
+
+    try {
+        $script:cpuCounter = [Diagnostics.PerformanceCounter]::new('Processor', '% Processor Time', '_Total', $true)
+        [void]$script:cpuCounter.NextValue()
+    } catch {
+        if ($script:cpuCounter) { $script:cpuCounter.Dispose(); $script:cpuCounter = $null }
+        $cpuLabel.Text = 'Unavailable'
+        Stop-TelemetryShimmer $cpuUsageShimmer
+    }
+    try {
+        $script:pageCounter = [Diagnostics.PerformanceCounter]::new('Paging File', '% Usage', '_Total', $true)
+        [void]$script:pageCounter.NextValue()
+    } catch {
+        if ($script:pageCounter) { $script:pageCounter.Dispose(); $script:pageCounter = $null }
+        $pageLabel.Text = 'Unavailable'
+        Stop-TelemetryShimmer $pageBarShimmer
+    }
+    if ($script:pageCounter) {
+        try {
+            foreach ($pageFile in @(Get-CimInstance Win32_PageFileUsage -ErrorAction Stop)) {
+                $script:pageTotalBytes += [long]$pageFile.AllocatedBaseSize * 1MB
+            }
+        } catch { $script:pageTotalBytes = 0L }
+    }
+}
+$script:gpuMemorySamples = [Collections.Generic.List[double]]::new()
+$script:gpuUsageSamples = [Collections.Generic.List[double]]::new()
+$script:cpuUsageSamples = [Collections.Generic.List[double]]::new()
+$script:usageMaxSamples = 60
 $script:lastSpeedLog = $null
 $script:lastSpeedWrite = $null
 $timer = [Windows.Threading.DispatcherTimer]::new()
 $timer.Interval = [TimeSpan]::FromSeconds(2)
+function Add-UsageSample($Samples, [double]$Value) {
+    [void]$Samples.Add($Value)
+    while ($Samples.Count -gt $script:usageMaxSamples) { $Samples.RemoveAt(0) }
+}
+function Update-UsageGraph($Line, $Samples) {
+    $Line.Points.Clear()
+    if ($Samples.Count -eq 0) { return }
+    $step = 396.0 / [Math]::Max(1, $script:usageMaxSamples - 1)
+    for ($index = 0; $index -lt $Samples.Count; $index++) {
+        $x = 2 + $step * $index
+        $y = 2 + 44 * (1 - $Samples[$index] / 100)
+        [void]$Line.Points.Add([Windows.Point]::new($x, $y))
+    }
+}
 function Update-SystemMeters {
     if ($ramInfo) {
         try {
@@ -481,20 +687,35 @@ function Update-SystemMeters {
                 $ramLabel.Text = '{0:N1} / {1:N1} GiB' -f ($used / 1GB), ($total / 1GB)
                 $ramPressure.Visibility = if ($available -lt 1GB) { 'Visible' } else { 'Collapsed' }
             }
+            Stop-TelemetryShimmer $ramBarShimmer
         } catch {
             $ramLabel.Text = 'Unavailable'
             $ramBar.Value = 0
             $ramPressure.Visibility = 'Collapsed'
+            Stop-TelemetryShimmer $ramBarShimmer
         }
     }
     if ($cpuCounter) {
         try {
-            $cpuBar.Value = [Math]::Max(0, [Math]::Min(100, $cpuCounter.NextValue()))
-            $cpuLabel.Text = '{0:N0}%' -f $cpuBar.Value
+            $cpuUsage = [Math]::Max(0, [Math]::Min(100, [double]$cpuCounter.NextValue()))
+            $cpuLabel.Text = '{0:N0}%' -f $cpuUsage
+            Add-UsageSample $script:cpuUsageSamples $cpuUsage
+            Update-UsageGraph $cpuUsageLine $script:cpuUsageSamples
         } catch {
             $cpuLabel.Text = 'Unavailable'
-            $cpuBar.Value = 0
         }
+        Stop-TelemetryShimmer $cpuUsageShimmer
+    }
+    if ($pageCounter) {
+        try {
+            $pagePercent = [Math]::Max(0, [Math]::Min(100, $pageCounter.NextValue()))
+            $pageBar.Value = $pagePercent
+            $pageLabel.Text = Format-LocalModelChatPageUsage $pagePercent $pageTotalBytes
+        } catch {
+            $pageLabel.Text = 'Unavailable'
+            $pageBar.Value = 0
+        }
+        Stop-TelemetryShimmer $pageBarShimmer
     }
 }
 
@@ -520,18 +741,29 @@ $timer.Add_Tick({
     Update-SystemMeters
     Update-DecodeSpeed
     if ($nvidia) {
-        $gpu = & $nvidia.Source --id=0 --query-gpu=memory.used,memory.total --format=csv,noheader,nounits 2>$null |
+        $gpu = & $nvidia.Source --id=0 --query-gpu=utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits 2>$null |
             Select-Object -First 1
-        if ($gpu -match '^\s*(\d+),\s*(\d+)') {
-            $bar.Maximum = [int]$Matches[2]
-            $bar.Value = [int]$Matches[1]
-            $memory.Text = '{0:N1} / {1:N1} GiB' -f ([int]$Matches[1] / 1024), ([int]$Matches[2] / 1024)
+        if ($gpu -match '^\s*(\d+),\s*(\d+),\s*(\d+)') {
+            $usage = [Math]::Max(0, [Math]::Min(100, [double]$Matches[1]))
+            $memoryUsed = [int]$Matches[2]
+            $memoryTotal = [int]$Matches[3]
+            if ($memoryTotal -gt 0) {
+                $memoryPercent = [Math]::Max(0, [Math]::Min(100, 100 * $memoryUsed / $memoryTotal))
+                $memory.Text = '{0:N1} / {1:N1} GiB' -f ($memoryUsed / 1024), ($memoryTotal / 1024)
+                Add-UsageSample $script:gpuMemorySamples $memoryPercent
+                Update-UsageGraph $gpuMemoryLine $script:gpuMemorySamples
+                Stop-TelemetryShimmer $gpuMemoryShimmer
+            }
+            $gpuUsageLabel.Text = '{0:N0}%' -f $usage
+            Add-UsageSample $script:gpuUsageSamples $usage
+            Update-UsageGraph $gpuUsageLine $script:gpuUsageSamples
+            Stop-TelemetryShimmer $gpuUsageShimmer
         }
     }
     if ($script:server) {
         try {
             if ($script:ready -and $script:server.HasExited) {
-                throw "llama-server exited with code $($script:server.ExitCode). See the server log."
+                throw "$(Get-SelectedRuntimeNoun) exited with code $($script:server.ExitCode). See the server log."
             }
             if ($script:ready -and $script:client -and $script:client.HasExited) {
                 $code = $script:client.ExitCode
@@ -566,6 +798,13 @@ $timer.Add_Tick({
         Update-Buttons
     }
 })
+$window.Add_Closing({
+    Stop-Gemma
+    Close-LocalModelChatProcessJob
+})
+$window.Add_Closed({
+    Close-LocalModelChatProcessJob
+})
 $mutex = [Threading.Mutex]::new($false, 'Local\LocalModelChat')
 $ownsMutex = $false
 try {
@@ -575,12 +814,35 @@ try {
         [void](Show-LocalModelChatDialog -Title 'Local Model Chat is already open' -Message 'Use the existing window to manage your server.')
         return
     }
-    $timer.Start()
+    $window.Add_ContentRendered({
+        $script:nvidia = Get-Command nvidia-smi.exe -ErrorAction SilentlyContinue
+        if (-not $script:nvidia) {
+            $memory.Text = 'Unavailable'
+            $gpuUsageLabel.Text = 'Unavailable'
+            Stop-TelemetryShimmer $gpuMemoryShimmer
+            Stop-TelemetryShimmer $gpuUsageShimmer
+        }
+        $script:cliPath = Find-OpenCodeCli
+        Initialize-SystemMeters
+        $timer.Start()
+        [void]$window.Dispatcher.BeginInvoke([Windows.Threading.DispatcherPriority]::ApplicationIdle, [Action]{
+            try {
+                [void](Initialize-LocalModelChatSmoothScroller)
+                Import-LocalModelChatModule 'Chat'
+                [void](Initialize-LocalModelChatSyntaxHighlighter)
+                if (-not $script:cachedChatMarkup) {
+                    [xml]$script:cachedChatMarkup = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'src/Chat.xaml'))
+                }
+            } catch { Write-LocalModelChatLog "Background warmup failed: $($_.Exception.Message)" 'Warning' }
+        })
+    })
     [void]$window.ShowDialog()
 } finally {
     if ($ownsMutex) { $mutex.ReleaseMutex() }
     $mutex.Dispose()
     $timer.Stop()
     if ($cpuCounter) { $cpuCounter.Dispose() }
+    if ($pageCounter) { $pageCounter.Dispose() }
     Stop-Gemma
+    Close-LocalModelChatProcessJob
 }

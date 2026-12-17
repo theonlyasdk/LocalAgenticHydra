@@ -47,13 +47,14 @@
 '@
 $localModelChatMenuStyles = [Windows.Markup.XamlReader]::Load([System.Xml.XmlNodeReader]::new($localModelChatMenuMarkup))
 
-function Set-LocalModelChatContextMenu($Control, [object[]]$Actions, [switch]$Rows) {
-    $menu = [Windows.Controls.ContextMenu]::new()
-    $menu.Style = $localModelChatMenuStyles['LocalModelChatMenu']
-    $menu.HasDropShadow = $true
-    $context = @{ Control = $Control; Rows = $Rows.IsPresent; MouseTarget = $false; Row = $null }
-    $menu.Tag = $context
-    foreach ($action in $Actions) {
+function Initialize-LocalModelChatMenu($Menu) {
+    $context = $Menu.Tag
+    if ($context.Built) { return }
+    $context.Built = $true
+    $Control = $context.Control
+    $Menu.Style = $localModelChatMenuStyles['LocalModelChatMenu']
+    $Menu.HasDropShadow = $true
+    foreach ($action in $context.Actions) {
         $item = [Windows.Controls.MenuItem]::new()
         $item.Style = $localModelChatMenuStyles['LocalModelChatMenuItem']
         $item.Header = $action.Label
@@ -92,8 +93,14 @@ function Set-LocalModelChatContextMenu($Control, [object[]]$Actions, [switch]$Ro
                 }
             })
         }
-        [void]$menu.Items.Add($item)
+        [void]$Menu.Items.Add($item)
     }
+}
+
+function Set-LocalModelChatContextMenu($Control, [object[]]$Actions, [switch]$Rows) {
+    $menu = [Windows.Controls.ContextMenu]::new()
+    $context = @{ Control = $Control; Rows = $Rows.IsPresent; MouseTarget = $false; Row = $null; Actions = $Actions; Built = $false }
+    $menu.Tag = $context
     if ($Rows) {
         $Control.Add_PreviewMouseDown({
             param($sender, $eventArgs)
@@ -104,8 +111,13 @@ function Set-LocalModelChatContextMenu($Control, [object[]]$Actions, [switch]$Ro
             $state.Row = if ($row) { $row.Content } else { $null }
         })
     }
+    $Control.Add_ContextMenuOpening({
+        param($sender, $eventArgs)
+        Initialize-LocalModelChatMenu $sender.ContextMenu
+    })
     $menu.Add_Opened({
         param($sender, $eventArgs)
+        Initialize-LocalModelChatMenu $sender
         $state = $sender.Tag
         if ($state.Rows -and -not $state.MouseTarget) { $state.Row = $state.Control.SelectedItem }
         foreach ($item in $sender.Items) {

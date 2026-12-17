@@ -21,7 +21,11 @@ in OpenCode or the built-in chat.
 - Opens OpenCode with a generated provider configuration, or chats in the
   built-in client.
 - Downloads GGUF models from Hugging Face with a live size and memory estimate.
+- Shows two-minute graphs for GPU memory, GPU usage, and CPU usage, plus system
+  RAM and disk page usage meters, with server status in a bottom status bar.
 - Keeps settings, saved conversations, and an application log in one folder.
+- Stops the local server, OpenCode CLI, and their child processes when the
+  launcher closes, even if the app exits unexpectedly.
 - Can back up settings and chats to a zip and restore them later.
 - Optionally exposes the API to other devices on the local network, behind an
   explicit confirmation.
@@ -43,9 +47,15 @@ There is nothing to restore or compile. The app is plain PowerShell and XAML.
 
 ## Run
 
+Run `LocalModelChat.ps1` to open the launcher without a PowerShell
+console window. From a terminal you can also run:
+
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\LocalModelChat.ps1
 ```
+
+The GUI detaches from the console on startup, so the PowerShell window does not
+stay open behind it.
 
 Pick a model, then choose one of:
 
@@ -112,7 +122,9 @@ The tuned Gemma model path can also be overridden with `TunedModelPath` in
 The Settings window covers:
 
 - Runtime source: automatic detection, a managed llama.cpp build, or a custom
-  executable.
+  executable. A custom runtime in a `bin-basinkv` folder running a Bonsai
+  PTQ1_0 model starts with BasinKV sparse KV arguments automatically and is
+  labeled BasinKV in the launcher and chat UI.
 - Runtime device: automatic or CPU only.
 - Chat provider: the local server or a configured remote provider.
 - Reply length, temperature, title generation, token fade, chat auto-start, and

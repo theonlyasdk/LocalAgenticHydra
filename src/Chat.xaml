@@ -155,6 +155,67 @@
             <Border BorderBrush="#304054" BorderThickness="0,0,0,1" Padding="22,14">
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                        <Button x:Name="ChatContextButton" Style="{StaticResource ChatIconButton}" Width="34" Height="34" Margin="0,0,4,0"
+                                AutomationProperties.Name="Context usage" ToolTip="Context usage">
+                            <Grid Width="19" Height="19">
+                                <Ellipse Stroke="#304156" StrokeThickness="2.2"/>
+                                <Path x:Name="ChatContextArc" Stroke="#6EB5FF" StrokeThickness="2.2"
+                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                            </Grid>
+                        </Button>
+                        <Popup x:Name="ChatContextPopup" PlacementTarget="{Binding ElementName=ChatContextButton}"
+                               Placement="Bottom" VerticalOffset="6" StaysOpen="False" AllowsTransparency="True">
+                            <Border Background="#1B232E" BorderBrush="#35465B" BorderThickness="1" CornerRadius="10"
+                                    Padding="14,12" Width="268">
+                                <StackPanel>
+                                    <TextBlock Text="Context usage" FontWeight="SemiBold" FontSize="13" Foreground="#ECF2FA"/>
+                                    <TextBlock x:Name="ChatContextPopupSummary" Text="Context window unavailable."
+                                               Foreground="#A9C8E9" FontSize="12" Margin="0,3,0,9" TextWrapping="Wrap"/>
+                                    <Border Background="#121820" CornerRadius="4" Height="8" ClipToBounds="True" Margin="0,0,0,10">
+                                        <Grid x:Name="ChatContextCompositionBar">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition x:Name="ChatContextColInput" Width="0*"/>
+                                                <ColumnDefinition x:Name="ChatContextColCached" Width="0*"/>
+                                                <ColumnDefinition x:Name="ChatContextColOutput" Width="0*"/>
+                                                <ColumnDefinition x:Name="ChatContextColFree" Width="1*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Border Grid.Column="0" Background="#5CAEFF"/>
+                                            <Border Grid.Column="1" Background="#4CD4A9"/>
+                                            <Border Grid.Column="2" Background="#B38CFF"/>
+                                            <Border Grid.Column="3" Background="#253140"/>
+                                        </Grid>
+                                    </Border>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                        </Grid.RowDefinitions>
+                                        <Ellipse Grid.Row="0" Grid.Column="0" Width="8" Height="8" Fill="#5CAEFF" Margin="0,0,7,5" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Row="0" Grid.Column="1" Text="Uncached input" Foreground="#C4D1E0" FontSize="12" Margin="0,0,0,5"/>
+                                        <TextBlock x:Name="ChatContextUncachedText" Grid.Row="0" Grid.Column="2" Text="—" Foreground="#ECF2FA" FontSize="12" Margin="0,0,0,5"/>
+
+                                        <Ellipse Grid.Row="1" Grid.Column="0" Width="8" Height="8" Fill="#4CD4A9" Margin="0,0,7,5" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Row="1" Grid.Column="1" Text="Cached input" Foreground="#C4D1E0" FontSize="12" Margin="0,0,0,5"/>
+                                        <TextBlock x:Name="ChatContextCachedText" Grid.Row="1" Grid.Column="2" Text="—" Foreground="#ECF2FA" FontSize="12" Margin="0,0,0,5"/>
+
+                                        <Ellipse Grid.Row="2" Grid.Column="0" Width="8" Height="8" Fill="#B38CFF" Margin="0,0,7,5" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Row="2" Grid.Column="1" Text="Output" Foreground="#C4D1E0" FontSize="12" Margin="0,0,0,5"/>
+                                        <TextBlock x:Name="ChatContextOutputText" Grid.Row="2" Grid.Column="2" Text="—" Foreground="#ECF2FA" FontSize="12" Margin="0,0,0,5"/>
+
+                                        <Ellipse Grid.Row="3" Grid.Column="0" Width="8" Height="8" Fill="#4B5B70" Margin="0,0,7,0" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Row="3" Grid.Column="1" Text="Remaining" Foreground="#C4D1E0" FontSize="12"/>
+                                        <TextBlock x:Name="ChatContextFreeText" Grid.Row="3" Grid.Column="2" Text="—" Foreground="#ECF2FA" FontSize="12"/>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                        </Popup>
                         <Button x:Name="ChatInfoButton" Style="{StaticResource ChatIconButton}" Width="34" Height="34"
                                 AutomationProperties.Name="Chat information" ToolTip="Chat information">
                             <Path Data="{DynamicResource Icon-panel-right}" Width="17" Height="17" Stroke="#BCD2EC" StrokeThickness="1.4"
@@ -266,11 +327,122 @@
             <Border Grid.Row="2" Background="#141920">
             <StackPanel Margin="22,8,22,16">
                 <Grid>
-                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition Width="44"/></Grid.ColumnDefinitions>
-                    <TextBox x:Name="ChatDraft" Height="Auto" MinHeight="44" MaxHeight="138" Padding="10,5" Tag="Write a message"
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="44"/>
+                        <ColumnDefinition Width="8"/>
+                        <ColumnDefinition/>
+                        <ColumnDefinition Width="8"/>
+                        <ColumnDefinition Width="44"/>
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="ChatPlusButton" Grid.Column="0" Width="44" Height="44" VerticalAlignment="Bottom"
+                            Background="#202B39" Foreground="#ECF2FA" Cursor="Hand"
+                            ToolTip="Attachments and prompt library" AutomationProperties.Name="Attachments and prompt library">
+                        <Path Data="M 8,2 V 14 M 2,8 H 14" Width="16" Height="16" Stroke="#BCD2EC" StrokeThickness="1.7"
+                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" Stretch="Uniform"/>
+                        <Button.Template>
+                            <ControlTemplate TargetType="Button">
+                                <Border x:Name="PlusSurface" Background="{TemplateBinding Background}" CornerRadius="22"
+                                        BorderThickness="1" BorderBrush="#35485E">
+                                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="PlusSurface" Property="Background" Value="#2B394B"/></Trigger>
+                                    <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="PlusSurface" Property="BorderBrush" Value="#77B9FE"/></Trigger>
+                                    <Trigger Property="IsEnabled" Value="False"><Setter TargetName="PlusSurface" Property="Opacity" Value="0.42"/></Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Button.Template>
+                    </Button>
+                    <Popup x:Name="ChatPlusPopup" PlacementTarget="{Binding ElementName=ChatPlusButton}"
+                           Placement="Top" VerticalOffset="-8" StaysOpen="False" AllowsTransparency="True">
+                        <Border Background="#202A36" BorderBrush="#425671" BorderThickness="1" CornerRadius="10" Padding="5" MinWidth="210">
+                            <StackPanel>
+                                <Button x:Name="ChatAttachFileItem" IsEnabled="False" HorizontalContentAlignment="Left"
+                                        ToolTipService.ShowOnDisabled="True"
+                                        ToolTip="File attachments are not supported by the current model.">
+                                    <Button.Template>
+                                        <ControlTemplate TargetType="Button">
+                                            <Border Background="Transparent" CornerRadius="6" Padding="9,7" Opacity="0.44">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Path Data="{DynamicResource Icon-file-text}" Width="15" Height="15" Stroke="#A7C9EA"
+                                                          StrokeThickness="1.5" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,9,0"/>
+                                                    <TextBlock Text="Attach file" Foreground="#ECF2FA" FontSize="13" VerticalAlignment="Center"/>
+                                                    <TextBlock Text=" (unsupported)" Foreground="#8EA0B5" FontSize="11" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Border>
+                                        </ControlTemplate>
+                                    </Button.Template>
+                                </Button>
+                                <Button x:Name="ChatAttachImageItem" IsEnabled="False" HorizontalContentAlignment="Left"
+                                        ToolTipService.ShowOnDisabled="True"
+                                        ToolTip="Image attachments are not supported by the current model.">
+                                    <Button.Template>
+                                        <ControlTemplate TargetType="Button">
+                                            <Border Background="Transparent" CornerRadius="6" Padding="9,7" Opacity="0.44">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Path Data="M 2,2 H 14 V 14 H 2 Z M 3,12 L 6.5,8.5 L 9.5,11.5 L 11.5,9.5 L 13,12"
+                                                          Width="15" Height="15" Stroke="#A7C9EA" StrokeThickness="1.4" Stretch="Uniform"
+                                                          StrokeLineJoin="Round" VerticalAlignment="Center" Margin="0,0,9,0"/>
+                                                    <TextBlock Text="Attach image" Foreground="#ECF2FA" FontSize="13" VerticalAlignment="Center"/>
+                                                    <TextBlock Text=" (unsupported)" Foreground="#8EA0B5" FontSize="11" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Border>
+                                        </ControlTemplate>
+                                    </Button.Template>
+                                </Button>
+                                <Border Height="1" Background="#2E3D4F" Margin="6,4"/>
+                                <Button x:Name="ChatPromptLibraryItem" Cursor="Hand" HorizontalContentAlignment="Left">
+                                    <Button.Template>
+                                        <ControlTemplate TargetType="Button">
+                                            <Border x:Name="ItemSurface" Background="Transparent" CornerRadius="6" Padding="9,7">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Path Data="{DynamicResource Icon-list-checks}" Width="15" Height="15" Stroke="#A7C9EA"
+                                                          StrokeThickness="1.5" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,9,0"/>
+                                                    <TextBlock Text="Prompt library" Foreground="#ECF2FA" FontSize="13" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ItemSurface" Property="Background" Value="#314C68"/></Trigger>
+                                                <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="ItemSurface" Property="Background" Value="#314C68"/></Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Button.Template>
+                                </Button>
+                            </StackPanel>
+                        </Border>
+                    </Popup>
+                    <Popup x:Name="ChatPromptPopup" PlacementTarget="{Binding ElementName=ChatPlusButton}"
+                           Placement="Top" VerticalOffset="-8" StaysOpen="False" AllowsTransparency="True">
+                        <Border Background="#1B232E" BorderBrush="#425671" BorderThickness="1" CornerRadius="10" Padding="10,8" Width="290">
+                            <StackPanel>
+                                <DockPanel Margin="2,0,2,6">
+                                    <Button x:Name="ChatPromptSaveDraft" DockPanel.Dock="Right" Content="Save prompt" Cursor="Hand"
+                                            Background="#263446" Foreground="#BCD2EC" Padding="8,2" FontSize="11" Height="24" MinHeight="0"
+                                            VerticalAlignment="Center" ToolTip="Save current message box text to prompt library">
+                                        <Button.Template>
+                                            <ControlTemplate TargetType="Button">
+                                                <Border x:Name="SBtn" Background="{TemplateBinding Background}" CornerRadius="5" Padding="{TemplateBinding Padding}">
+                                                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="SBtn" Property="Background" Value="#314C68"/></Trigger>
+                                                    <Trigger Property="IsEnabled" Value="False"><Setter TargetName="SBtn" Property="Opacity" Value="0.42"/></Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Button.Template>
+                                    </Button>
+                                    <TextBlock Text="Prompt library" FontWeight="SemiBold" FontSize="13" Foreground="#ECF2FA" VerticalAlignment="Center"/>
+                                </DockPanel>
+                                <ScrollViewer MaxHeight="220" VerticalScrollBarVisibility="Auto">
+                                    <StackPanel x:Name="ChatPromptList"/>
+                                </ScrollViewer>
+                            </StackPanel>
+                        </Border>
+                    </Popup>
+                    <TextBox x:Name="ChatDraft" Grid.Column="2" Height="Auto" MinHeight="44" MaxHeight="138" Padding="10,5" Tag="Write a message"
                              TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto"
                              AutomationProperties.Name="Message"/>
-                    <Button x:Name="ChatSend" Grid.Column="2" Width="44" Height="44" VerticalAlignment="Bottom"
+                    <Button x:Name="ChatSend" Grid.Column="4" Width="44" Height="44" VerticalAlignment="Bottom"
                             Background="#77B9FE" Foreground="#0D233A" Cursor="Hand" AutomationProperties.Name="Send">
                         <Button.Template>
                             <ControlTemplate TargetType="Button">

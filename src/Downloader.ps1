@@ -844,8 +844,3 @@ function Show-ModelDownloadDialog($Owner = $window) {
     try { [void]$dialog.ShowDialog() }
     finally { $downloadTimer.Stop() }
 }
-
-$downloadButton.Add_Click({
-    try { Show-ModelDownloadDialog }
-    catch { $status.Text = $_.Exception.Message }
-})

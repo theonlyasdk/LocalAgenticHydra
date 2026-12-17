@@ -14,11 +14,152 @@ $script:server = $null
 $script:client = $null
 $script:ready = $false
 $script:log = $null
+$script:runtimeBrand = 'llama.cpp'
+$script:processJob = [IntPtr]::Zero
+
+function Initialize-LocalModelChatProcessJob {
+    if ('LocalModelChatProcessJob' -as [type]) { return }
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+
+public static class LocalModelChatProcessJob
+{
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BASIC_LIMIT_INFORMATION
+    {
+        public long PerProcessUserTimeLimit;
+        public long PerJobUserTimeLimit;
+        public uint LimitFlags;
+        public UIntPtr MinimumWorkingSetSize;
+        public UIntPtr MaximumWorkingSetSize;
+        public uint ActiveProcessLimit;
+        public UIntPtr Affinity;
+        public uint PriorityClass;
+        public uint SchedulingClass;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct IO_COUNTERS
+    {
+        public ulong ReadOperationCount;
+        public ulong WriteOperationCount;
+        public ulong OtherOperationCount;
+        public ulong ReadTransferCount;
+        public ulong WriteTransferCount;
+        public ulong OtherTransferCount;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct EXTENDED_LIMIT_INFORMATION
+    {
+        public BASIC_LIMIT_INFORMATION BasicLimitInformation;
+        public IO_COUNTERS IoInfo;
+        public UIntPtr ProcessMemoryLimit;
+        public UIntPtr JobMemoryLimit;
+        public UIntPtr PeakProcessMemoryUsed;
+        public UIntPtr PeakJobMemoryUsed;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr CreateJobObject(IntPtr jobAttributes, string name);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetInformationJobObject(IntPtr job, int infoClass, IntPtr info, uint infoLength);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr handle);
+
+    public static IntPtr CreateKillOnClose()
+    {
+        IntPtr job = CreateJobObject(IntPtr.Zero, null);
+        if (job == IntPtr.Zero) return IntPtr.Zero;
+        EXTENDED_LIMIT_INFORMATION info = new EXTENDED_LIMIT_INFORMATION();
+        info.BasicLimitInformation.LimitFlags = 0x2000;
+        int length = Marshal.SizeOf(typeof(EXTENDED_LIMIT_INFORMATION));
+        IntPtr buffer = Marshal.AllocHGlobal(length);
+        try
+        {
+            Marshal.StructureToPtr(info, buffer, false);
+            if (!SetInformationJobObject(job, 9, buffer, (uint)length))
+            {
+                CloseHandle(job);
+                return IntPtr.Zero;
+            }
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
+        return job;
+    }
+
+    public static bool AddProcess(IntPtr job, IntPtr process)
+    {
+        return AssignProcessToJobObject(job, process);
+    }
+
+    public static void Close(IntPtr job)
+    {
+        if (job != IntPtr.Zero) CloseHandle(job);
+    }
+}
+'@
+}
+
+function Add-LocalModelChatProcessToJob($Process) {
+    if (-not $Process) { return }
+    Initialize-LocalModelChatProcessJob
+    if ($script:processJob -eq [IntPtr]::Zero) {
+        $script:processJob = [LocalModelChatProcessJob]::CreateKillOnClose()
+        if ($script:processJob -eq [IntPtr]::Zero) {
+            Write-LocalModelChatLog "Could not create the cleanup job: $([Runtime.InteropServices.Marshal]::GetLastWin32Error())." 'Warning'
+            return
+        }
+    }
+    try {
+        if (-not [LocalModelChatProcessJob]::AddProcess($script:processJob, $Process.Handle)) {
+            Write-LocalModelChatLog "Could not add PID $($Process.Id) to the cleanup job: $([Runtime.InteropServices.Marshal]::GetLastWin32Error())." 'Warning'
+        }
+    } catch {
+        Write-LocalModelChatLog "Could not add PID $($Process.Id) to the cleanup job: $($_.Exception.Message)" 'Warning'
+    }
+}
+
+function Close-LocalModelChatProcessJob {
+    if ($script:processJob -eq [IntPtr]::Zero) { return }
+    [LocalModelChatProcessJob]::Close($script:processJob)
+    $script:processJob = [IntPtr]::Zero
+}
+
+function Stop-LocalModelChatProcessTree($Process) {
+    if (-not $Process) { return }
+    $processId = $Process.Id
+    try {
+        & taskkill.exe /PID $processId /T /F 2>$null | Out-Null
+    } catch {
+        Write-Verbose "taskkill could not stop PID $processId`: $($_.Exception.Message)"
+    }
+    try {
+        if (-not $Process.WaitForExit(3000)) {
+            Stop-Process -InputObject $Process -Force -ErrorAction SilentlyContinue
+        }
+    } catch {
+        Stop-Process -InputObject $Process -Force -ErrorAction SilentlyContinue
+    }
+}
 
 function Stop-Gemma {
     if ($script:server -and -not $script:server.HasExited) {
         Write-LocalModelChatLog "Stopping llama-server (PID $($script:server.Id))."
-        Stop-Process -InputObject $script:server -ErrorAction SilentlyContinue
+        Stop-LocalModelChatProcessTree $script:server
+    }
+    if ($script:client -and -not $script:client.HasExited) {
+        Write-LocalModelChatLog "Stopping OpenCode CLI (PID $($script:client.Id))."
+        Stop-LocalModelChatProcessTree $script:client
     }
     $script:server = $null
     $script:ready = $false
@@ -62,6 +203,31 @@ function Resolve-LocalModelChatRuntime([string]$Source = $script:localModelChatS
     return @{ Executable = $exe; Device = $device }
 }
 
+function Get-LocalModelChatBasinKvArguments([string]$ExecutablePath, [string]$ModelPath) {
+    if ($ExecutablePath -match '[\\/]bin-basinkv[\\/]' -and $ModelPath -match 'Bonsai.*PTQ1_0') {
+        return @('--oasiskv', '--oasiskv-resident', '2048', '--oasiskv-cap', '8',
+            '--oasiskv-index', 'sphere', '--oasiskv-beta', '0.10', '--oasiskv-kv-quant', 'wht_int4')
+    }
+    return @()
+}
+
+function Test-LocalModelChatBasinKvMode([string]$ExecutablePath, [string]$ModelPath, [string]$Device, [switch]$Mmproj) {
+    if ($Device -eq 'none' -or $Mmproj) { return $false }
+    return @(Get-LocalModelChatBasinKvArguments $ExecutablePath $ModelPath).Count -gt 0
+}
+
+function Get-LocalModelChatRuntimeBrand([string]$ExecutablePath, [string]$ModelPath, [string]$Device, [switch]$Mmproj) {
+    if (Test-LocalModelChatBasinKvMode $ExecutablePath $ModelPath $Device -Mmproj:([bool]$Mmproj)) { return 'BasinKV' }
+    return 'llama.cpp'
+}
+
+function Get-LocalModelChatSelectedBrand($Selection) {
+    if (-not $Selection) { return 'llama.cpp' }
+    $runtime = Resolve-LocalModelChatRuntime
+    if (-not $runtime.Executable) { return 'llama.cpp' }
+    return Get-LocalModelChatRuntimeBrand $runtime.Executable.FullName $Selection.Path $runtime.Device -Mmproj:([bool]$Selection.Mmproj)
+}
+
 function Start-Gemma($selection, [hashtable]$settings = @{}, [switch]$ForceStandard, [switch]$LanAccess) {
     if (-not $selection -or -not (Test-Path -LiteralPath $selection.Path -PathType Leaf)) {
         throw 'Select an existing GGUF model.'
@@ -83,6 +249,10 @@ function Start-Gemma($selection, [hashtable]$settings = @{}, [switch]$ForceStand
     if ($device -eq 'none' -and $settings.ExpertCache -gt 0) {
         throw 'GPU expert cache requires GPU offload. Set the expert cache to 0 for CPU mode.'
     }
+    $useBasinKv = Test-LocalModelChatBasinKvMode $exe.FullName $selection.Path $device -Mmproj:([bool]$selection.Mmproj)
+    $basinKvArgs = if ($useBasinKv) { @(Get-LocalModelChatBasinKvArguments $exe.FullName $selection.Path) } else { @() }
+    $script:runtimeBrand = if ($useBasinKv) { 'BasinKV' } else { 'llama.cpp' }
+    if ($useBasinKv -and $script:activeContext -gt 131072) { $script:activeContext = 131072 }
     $script:lanEnabled = $LanAccess.IsPresent
     $bindAddress = if ($script:lanEnabled) { [Net.IPAddress]::Any } else { [Net.IPAddress]::Loopback }
     $listener = [Net.Sockets.TcpListener]::new($bindAddress, 0)
@@ -112,7 +282,7 @@ function Start-Gemma($selection, [hashtable]$settings = @{}, [switch]$ForceStand
     if ($settings.ContainsKey('CpuExperts')) {
         $gpuArgs = @('--n-cpu-moe', $settings.CpuExperts)
     }
-    if ($settings.ContainsKey('KvType')) {
+    if ($settings.ContainsKey('KvType') -and -not $useBasinKv) {
         $kvArgs = @('--cache-type-k', $settings.KvType, '--cache-type-v', $settings.KvType)
     }
     $optionFlags = @{
@@ -121,13 +291,16 @@ function Start-Gemma($selection, [hashtable]$settings = @{}, [switch]$ForceStand
         Threads = '--threads'
     }
     foreach ($field in $optionFlags.Keys) {
+        if ($useBasinKv -and $field -eq 'PromptCache') { continue }
         if ($settings.ContainsKey($field)) { $gpuArgs += @($optionFlags[$field], $settings[$field]) }
     }
     if ($settings.Count) { $script:gpuProfile = 'custom' }
     if ($device -eq 'none') { $script:gpuProfile = 'CPU' }
+    if ($useBasinKv) { $script:gpuProfile = 'basinkv' }
     $layers = 'auto'
     if ($settings.ContainsKey('GpuLayers')) { $layers = $settings.GpuLayers }
     if ($device -eq 'none') { $layers = 0 }
+    if ($useBasinKv -and -not $settings.ContainsKey('GpuLayers')) { $layers = 99 }
     $headroom = 1536
     if ($settings.ContainsKey('Headroom')) { $headroom = $settings.Headroom }
     $batch = 256
@@ -137,6 +310,7 @@ function Start-Gemma($selection, [hashtable]$settings = @{}, [switch]$ForceStand
     if ($settings.ContainsKey('ParallelSlots')) { $parallel = [Math]::Max(1, [int]$settings.ParallelSlots) }
     $deviceArgs = if ($device) { @('--device', $device) } else { @() }
     $mmprojArgs = if ($selection.Mmproj) { @('--mmproj', $selection.Mmproj) } else { @() }
+    $fitArgs = if ($useBasinKv) { @('--fit', 'off') } else { @('--fit', 'on', '--fit-target', $headroom) }
     $arguments = @(
         '--model', $selection.Path, '--alias', $selection.Id
         '--host', $bindAddress.IPAddressToString, '--port', $port, '--api-key', $script:key
@@ -144,8 +318,10 @@ function Start-Gemma($selection, [hashtable]$settings = @{}, [switch]$ForceStand
         '--gpu-layers', $layers
         $gpuArgs
         $kvArgs
+        $basinKvArgs
         $mmprojArgs
-        '--fit', 'on', '--fit-target', $headroom, '--ctx-size', $script:activeContext
+        $fitArgs
+        '--ctx-size', $script:activeContext
         '--parallel', $parallel, '--batch-size', $batch, '--ubatch-size', $microbatch, '--flash-attn', 'on', '--jinja'
     )
     $launch = @{
@@ -158,13 +334,14 @@ function Start-Gemma($selection, [hashtable]$settings = @{}, [switch]$ForceStand
         ArgumentList = ConvertTo-ProcessArgumentList $arguments
     }
     $script:server = Start-Process @launch
+    Add-LocalModelChatProcessToJob $script:server
     $script:deadline = [DateTime]::UtcNow.AddMinutes(5)
     $multimodal = if ($selection.Mmproj) { ' with vision projector' } else { '' }
     Write-LocalModelChatLog "Started llama-server for '$($selection.Name)' on port $port ($($script:gpuProfile) mode, $parallel slot(s)$multimodal)."
 }
 
 function Test-GemmaReady {
-    if (-not $script:server) { throw 'The local llama.cpp server is not running.' }
+    if (-not $script:server) { throw "The local $($script:runtimeBrand) server is not running." }
     if ($script:server.HasExited) {
         $tail = (Get-Content -LiteralPath $script:log -Tail 4) -join [Environment]::NewLine
         throw "llama-server exited ($($script:server.ExitCode)). $tail"
@@ -222,6 +399,7 @@ function Open-GemmaCLI {
         $script:client = Start-Process -FilePath $script:cliPath -WorkingDirectory $workspace -PassThru -ArgumentList @(
             'mini', '--standalone', '--model', "gemma-local/$($script:activeModel.Id)"
         )
+        Add-LocalModelChatProcessToJob $script:client
         $script:cliStarted = [DateTime]::UtcNow
     } finally {
         $env:OPENCODE_CONFIG_CONTENT = $previous

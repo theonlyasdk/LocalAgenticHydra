@@ -5,7 +5,7 @@ $script:localModelChatSettings = @{
     RuntimeSource = 'Auto'; RuntimePath = ''; RuntimeDevice = 'Auto'; RuntimePackage = 'cpu'
     ChatServer = 'Local'; ServerUrl = ''; ServerModel = ''; ServerSecret = ''
     LastModelPath = ''; ServerModels = @(); ModelRoot = ''; TunedModelPath = ''
-    ReplyTokens = 2048; Temperature = ''; AutoTitles = $true; TokenFade = $true; ChatAutoStart = 'Ask'; SendShortcut = 'Enter'
+    ReplyTokens = 2048; Temperature = ''; AutoTitles = $true; TokenFade = $true; SmoothScroll = $true; ChatAutoStart = 'Ask'; SendShortcut = 'Enter'
     ThinkingRandom = $true; ThinkingPattern = 'tap'
     DefaultContext = ''; DefaultThreads = ''; DefaultBatch = ''; DefaultHeadroom = ''; DefaultLan = $false
 }

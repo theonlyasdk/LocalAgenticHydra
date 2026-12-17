@@ -147,7 +147,7 @@ function Select-LocalModelChatChatModel {
                 $decision = Show-LocalModelChatDialog @dialogOptions
                 if (-not $decision.Accepted) { return }
                 Stop-Gemma
-                $status.Text = 'llama-server stopped.'
+                $status.Text = "$(Get-SelectedRuntimeNoun) stopped."
             }
             $picker.SelectedItem = $selectedModel
             $view.Feedback.Text = "Selected $($selectedModel.Name)."
@@ -221,19 +221,25 @@ function Add-LocalModelChatMessageDetail($Panel, [string]$IconName, [string]$Val
     [void]$Panel.Children.Add($group)
 }
 
-function New-LocalModelChatSelectableMessage([string]$Content) {
-    $messageText = [Windows.Controls.TextBox]::new()
-    $messageText.Style = $null
-    $messageText.Background = [Windows.Media.Brushes]::Transparent
-    $messageText.BorderThickness = [Windows.Thickness]::new(0)
-    $messageText.Padding = [Windows.Thickness]::new(0)
-    $messageText.Foreground = '#ECF2FA'
-    $messageText.FontSize = 14
-    $messageText.TextWrapping = 'Wrap'
-    $messageText.VerticalContentAlignment = 'Top'
-    $messageText.IsReadOnly = $true
-    $messageText.Text = $Content
-    [Windows.Automation.AutomationProperties]::SetName($messageText, 'Message text')
+function New-LocalModelChatSelectableMessage([string]$Content, [switch]$PlainText) {
+    $hasMarkdown = -not $PlainText -and (-not $Content -or $Content -match '(`|\*\*|__|~~|\*[^*\s]|\bhttps?://|(?m)^\s*(?:#{1,6}\s|```|>|[-*+]\s|\d+\.\s)|\|.+\|)')
+    if ($PlainText -or -not $hasMarkdown) {
+        $messageText = [Windows.Controls.TextBox]::new()
+        $messageText.Style = $null
+        $messageText.Background = [Windows.Media.Brushes]::Transparent
+        $messageText.BorderThickness = [Windows.Thickness]::new(0)
+        $messageText.Padding = [Windows.Thickness]::new(0)
+        $messageText.Foreground = '#ECF2FA'
+        $messageText.FontSize = 14
+        $messageText.TextWrapping = 'Wrap'
+        $messageText.VerticalContentAlignment = 'Top'
+        $messageText.IsReadOnly = $true
+        $messageText.Text = $Content
+        [Windows.Automation.AutomationProperties]::SetName($messageText, 'Message text')
+        Set-LocalModelChatTextMenu $messageText -ReadOnly
+        return $messageText
+    }
+    $messageText = New-LocalModelChatMarkdownMessage $Content
     Set-LocalModelChatTextMenu $messageText -ReadOnly
     return $messageText
 }
@@ -249,15 +255,22 @@ function Complete-LocalModelChatMessageSelection($Reply, [string]$Content) {
         $sender.Tag = $null
         $finished = $pending.Reply
         if (-not [Windows.Window]::GetWindow($finished.Bubble)) { return }
-        $selectable = New-LocalModelChatSelectableMessage $pending.Content
         $finished.Bubble.BeginAnimation([Windows.FrameworkElement]::HeightProperty, $null)
         $finished.Bubble.Height = [double]::NaN
         $finished.Bubble.ClipToBounds = $false
         $finished.Surface.ClipToBounds = $false
-        $finished.Surface.Children.RemoveAt(0)
-        $finished.Surface.Children.Insert(0, $selectable)
-        $finished.Copy.Tag = $selectable
-        $finished.Root.Tag = $selectable
+        $selectable = New-LocalModelChatSelectableMessage $pending.Content
+        if ($selectable -is [Windows.Controls.TextBox]) {
+            $finished.Surface.Children.RemoveAt(0)
+            $finished.Surface.Children.Insert(0, $selectable)
+            $finished.Text = $selectable
+            $finished.Copy.Tag = $selectable
+            $finished.Root.Tag = $selectable
+        } else {
+            $finished.Text.MaxWidth = Get-LocalModelChatMarkdownMaxWidth $pending.Content
+            $finished.Text.Document = ConvertTo-LocalModelChatMarkdownDocument $pending.Content
+            Add-Member -InputObject $finished.Text -NotePropertyName 'Text' -NotePropertyValue $pending.Content -Force
+        }
     })
     $switchText.Start()
 }
@@ -271,26 +284,17 @@ function Get-LocalModelChatModelShortName($Target) {
     return $display
 }
 
-function Add-LocalModelChatChatMessage($Turn, [switch]$Pop) {
-    $view = $script:chatLocalModelChat
+function New-LocalModelChatChatMessageControl($View, $Turn, [switch]$Pop) {
     $isUser = $Turn.role -eq 'user'
     $align = if ($isUser) { 'Right' } else { 'Left' }
     $message = [Windows.Controls.StackPanel]::new()
     $message.Margin = if ($isUser) { [Windows.Thickness]::new(46,0,0,16) } else { [Windows.Thickness]::new(0,0,36,16) }
     $bubble = [Windows.Controls.Border]::new()
     $bubble.HorizontalAlignment = $align
-    $bubble.CornerRadius = [Windows.CornerRadius]::new(12)
-    $bubble.Padding = [Windows.Thickness]::new(12,8,12,8)
+    $bubble.CornerRadius = [Windows.CornerRadius]::new(16)
+    $bubble.Padding = [Windows.Thickness]::new(10,10,10,10)
     $bubble.Background = if ($isUser) { '#25405C' } else { '#202A36' }
-    $text = if ($Turn.content) { New-LocalModelChatSelectableMessage $Turn.content } else {
-        $streamingText = [Windows.Controls.TextBlock]::new()
-        $streamingText.Foreground = '#ECF2FA'
-        $streamingText.FontSize = 14
-        $streamingText.TextWrapping = 'Wrap'
-        # WPF's selectable TextBoxView has a two-pixel inset on either side.
-        $streamingText.Margin = [Windows.Thickness]::new(2,0,2,0)
-        $streamingText
-    }
+    $text = New-LocalModelChatSelectableMessage ([string]$Turn.content) -PlainText:$isUser
     $surface = [Windows.Controls.Grid]::new()
     [void]$surface.Children.Add($text)
     $fade = [Windows.Controls.Border]::new()
@@ -347,15 +351,21 @@ function Add-LocalModelChatChatMessage($Turn, [switch]$Pop) {
             $script:chatLocalModelChat.Feedback.Text = 'Message copied.'
         } }
     )
-    [void]$view.Messages.Children.Add($message)
     if ($Pop) { Start-LocalModelChatBubblePop $bubble $isUser }
     return @{ Text = $text; Copy = $copy; Rate = $rate; Bubble = $bubble; Root = $message; Surface = $surface; Fade = $fade }
+}
+
+function Add-LocalModelChatChatMessage($Turn, [switch]$Pop) {
+    return (Add-LocalModelChatVirtualizedTurn $script:chatLocalModelChat $Turn -Pop:$Pop)
 }
 
 function Add-LocalModelChatReplyRate($Panel, $Turn) {
     $label = '{0:N1} tok/s' -f $Turn.tokensPerSecond
     if ($Turn.rateEstimated) { $label = "~$label" }
-    Add-LocalModelChatMessageDetail $Panel 'gauge' $label $(if ($Turn.rateEstimated) { 'Average across the request' } else { 'Generation speed reported by llama.cpp' })
+    $brand = if ($Turn.provider -eq 'Local') {
+        if ($Turn.runtimeBrand) { $Turn.runtimeBrand } else { Get-LocalModelChatSelectedBrand $picker.SelectedItem }
+    } else { 'llama.cpp' }
+    Add-LocalModelChatMessageDetail $Panel 'gauge' $label $(if ($Turn.rateEstimated) { 'Average across the request' } else { "Generation speed reported by $brand" })
 }
 
 function ConvertTo-LocalModelChatCompletionBody([hashtable]$Request, $Target) {
@@ -480,8 +490,7 @@ function Show-LocalModelChatConversation($Conversation) {
     Update-LocalModelChatTitleRing
     if (-not $Conversation) { Set-LocalModelChatChatInfo $false }
     elseif ($view.InfoPanel.Visibility -eq 'Visible') { Update-LocalModelChatChatInfo }
-    $view.Messages.Children.Clear()
-    foreach ($turn in $Conversation.Messages) { [void](Add-LocalModelChatChatMessage $turn) }
+    Set-LocalModelChatVirtualizedTurns $view $Conversation.Messages $Conversation
     $view.Empty.Visibility = if ($Conversation) { 'Collapsed' } else { 'Visible' }
     $view.Feedback.Text = $view.StorageError
     $view.Draft.Clear()
@@ -490,7 +499,7 @@ function Show-LocalModelChatConversation($Conversation) {
 }
 
 function Confirm-LocalModelChatChatStartup($Owner, [string]$ModelName) {
-    $choice = Show-LocalModelChatDialog -Owner $Owner -Title 'Start local server?' -Message "Start llama.cpp with $ModelName and send this message when the model is ready?" -Accept 'Start and send' -Cancel 'Not now' -Remember
+    $choice = Show-LocalModelChatDialog -Owner $Owner -Title 'Start local server?' -Message "Start $(Get-LocalModelChatSelectedBrand $picker.SelectedItem) with $ModelName and send this message when the model is ready?" -Accept 'Start and send' -Cancel 'Not now' -Remember
     return @{ Start = $choice.Accepted; Remember = $choice.Remember; Choice = if ($choice.Accepted) { 'Always' } else { 'Never' } }
 }
 
@@ -604,6 +613,7 @@ function Update-LocalModelChatReply {
                 tokensPerSecond = 0; rateEstimated = $false
                 modelShortName = Get-LocalModelChatModelShortName $job.Target
                 modelName = $job.Target.Name; provider = $job.Target.Provider
+                runtimeBrand = if ($job.Target.IsLocal) { $script:runtimeBrand } else { '' }
             }
             $job.Reply = Add-LocalModelChatChatMessage $job.Turn -Pop
             Set-LocalModelChatWaiting $false
@@ -683,8 +693,14 @@ function Open-LocalModelChatChat {
         [void]$script:chatLocalModelChat.Window.Activate()
         return
     }
-    [xml]$chatMarkup = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Chat.xaml'))
+    if ($script:cachedChatMarkup) {
+        $chatMarkup = $script:cachedChatMarkup
+    } else {
+        [xml]$chatMarkup = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Chat.xaml'))
+        $script:cachedChatMarkup = $chatMarkup
+    }
     $chatWindow = [Windows.Markup.XamlReader]::Load([System.Xml.XmlNodeReader]::new($chatMarkup))
+    Enable-LocalModelChatSmoothScroll $chatWindow
     $chatWindow.Resources.MergedDictionaries.Add($window.Resources)
     foreach ($iconName in $script:localModelChatIcons.Keys) {
         $chatWindow.Resources.Add("Icon-$iconName", $script:localModelChatIcons[$iconName])
@@ -716,6 +732,12 @@ function Open-LocalModelChatChat {
         TitleRing = $chatWindow.FindName('ChatTitleRing'); TitleSpin = $chatWindow.FindName('ChatTitleSpin'); TitleReveal = $null
         Sidebar = $chatWindow.FindName('ChatSidebar')
         InfoButton = $chatWindow.FindName('ChatInfoButton'); InfoPanel = $chatWindow.FindName('ChatInfoPanel'); InfoMove = $chatWindow.FindName('ChatInfoMove')
+        ContextButton = $chatWindow.FindName('ChatContextButton'); ContextArc = $chatWindow.FindName('ChatContextArc')
+        ContextPopup = $chatWindow.FindName('ChatContextPopup'); ContextPopupSummary = $chatWindow.FindName('ChatContextPopupSummary')
+        ContextColInput = $chatWindow.FindName('ChatContextColInput'); ContextColCached = $chatWindow.FindName('ChatContextColCached')
+        ContextColOutput = $chatWindow.FindName('ChatContextColOutput'); ContextColFree = $chatWindow.FindName('ChatContextColFree')
+        ContextUncachedText = $chatWindow.FindName('ChatContextUncachedText'); ContextCachedText = $chatWindow.FindName('ChatContextCachedText')
+        ContextOutputText = $chatWindow.FindName('ChatContextOutputText'); ContextFreeText = $chatWindow.FindName('ChatContextFreeText')
         InfoTitle = $chatWindow.FindName('ChatInfoTitle'); InfoCount = $chatWindow.FindName('ChatInfoCount')
         InfoModel = $chatWindow.FindName('ChatInfoModel'); InfoProvider = $chatWindow.FindName('ChatInfoProvider'); InfoDates = $chatWindow.FindName('ChatInfoDates')
         InfoSize = $chatWindow.FindName('ChatInfoSize'); InfoContext = $chatWindow.FindName('ChatInfoContext')
@@ -725,10 +747,13 @@ function Open-LocalModelChatChat {
             output = $chatWindow.FindName('ChatInfoOutputTokens'); cached = $chatWindow.FindName('ChatInfoCachedTokens')
         }
         Export = $chatWindow.FindName('ChatExport')
-        Messages = $chatWindow.FindName('ChatMessages'); Scroll = $chatWindow.FindName('ChatScroll')
+        Messages = $chatWindow.FindName('ChatMessages'); Scroll = $chatWindow.FindName('ChatScroll'); Virtualizer = $null
         Jump = $chatWindow.FindName('ChatJumpBottom'); JumpScale = $chatWindow.FindName('ChatJumpScale'); FollowBottom = $true
         Waiting = $chatWindow.FindName('ChatWaiting'); Thinking = New-LocalModelChatThinkingView; WaitingPattern = $null
         Empty = $chatWindow.FindName('ChatEmpty'); Draft = $chatWindow.FindName('ChatDraft')
+        PlusButton = $chatWindow.FindName('ChatPlusButton'); PlusPopup = $chatWindow.FindName('ChatPlusPopup')
+        PromptLibraryItem = $chatWindow.FindName('ChatPromptLibraryItem'); PromptPopup = $chatWindow.FindName('ChatPromptPopup')
+        PromptSaveDraft = $chatWindow.FindName('ChatPromptSaveDraft'); PromptList = $chatWindow.FindName('ChatPromptList')
         Send = $chatWindow.FindName('ChatSend'); Feedback = $chatWindow.FindName('ChatFeedback'); Shortcut = $chatWindow.FindName('ChatShortcut')
         History = $history; Current = $null; Job = $null; TitleJob = $null; Timer = $chatTick; VisualTimer = $visualTick
         Refreshing = $false; PendingStart = $false
@@ -738,6 +763,10 @@ function Open-LocalModelChatChat {
     $chatWindow.Tag = $chatView.Title
     $chatView.Waiting.Child = $chatView.Thinking.Root
     $chatView.ModelPicker.Add_SelectionChanged({ Select-LocalModelChatChatModel })
+    $chatView.ContextButton.Add_Click({
+        $popup = $script:chatLocalModelChat.ContextPopup
+        $popup.IsOpen = -not $popup.IsOpen
+    })
     $chatView.InfoButton.Add_Click({ Set-LocalModelChatChatInfo ($script:chatLocalModelChat.InfoPanel.Visibility -ne 'Visible') })
     $chatWindow.FindName('ChatInfoClose').Add_Click({ Set-LocalModelChatChatInfo $false; [void]$script:chatLocalModelChat.InfoButton.Focus() })
     $chatView.Export.Add_Click({
@@ -753,6 +782,7 @@ function Open-LocalModelChatChat {
             $currentView.FollowBottom = $sender.ScrollableHeight - $sender.VerticalOffset -lt 30
         }
         if ($eventArgs.ExtentHeightChange -ne 0 -and $currentView.FollowBottom) { $sender.ScrollToEnd() }
+        if ($eventArgs.VerticalChange -ne 0) { Update-LocalModelChatVirtualizedViewport $currentView }
         Update-LocalModelChatJumpButton
     })
     $chatView.Scroll.Add_SizeChanged({
@@ -818,6 +848,29 @@ function Open-LocalModelChatChat {
             $eventArgs.Handled = $true
             if (-not $script:chatLocalModelChat.Job -and $script:chatLocalModelChat.Send.IsEnabled) { Send-LocalModelChatChat }
         }
+    })
+    $chatView.PlusButton.Add_Click({
+        $popup = $script:chatLocalModelChat.PlusPopup
+        $popup.IsOpen = -not $popup.IsOpen
+    })
+    $chatView.PromptLibraryItem.Add_Click({
+        $v = $script:chatLocalModelChat
+        $v.PlusPopup.IsOpen = $false
+        Show-LocalModelChatPromptLibrary $v
+    })
+    $chatView.PromptSaveDraft.Add_Click({
+        $v = $script:chatLocalModelChat
+        $text = $v.Draft.Text.Trim()
+        if (-not $text) { return }
+        $v.PromptPopup.IsOpen = $false
+        $firstLine = ($text -split "\r?\n")[0].Trim()
+        $defaultTitle = if ($firstLine.Length -gt 32) { $firstLine.Substring(0, 29) + '...' } else { $firstLine }
+        $choice = Show-LocalModelChatDialog -Owner $v.Window -Title 'Save prompt' -Message 'Enter a short title for this prompt.' -InputLabel 'Prompt title' -Value $defaultTitle -InputLimit 60 -Accept 'Save' -Cancel 'Cancel'
+        if (-not $choice.Accepted -or -not $choice.Text) { return }
+        $items = [Collections.Generic.List[hashtable]]::new([hashtable[]](Get-LocalModelChatPrompts))
+        $items.Insert(0, @{ Title = $choice.Text; Text = $text })
+        Save-LocalModelChatPrompts $items
+        Show-LocalModelChatPromptLibrary $v
     })
     $chatView.Send.Add_Click({
         if ($script:chatLocalModelChat.Job) {
@@ -893,8 +946,3 @@ function Open-LocalModelChatChat {
     $chatWindow.Show()
     [void]$chatView.Draft.Focus()
 }
-
-$window.FindName('OpenChat').Add_Click({
-    try { Open-LocalModelChatChat }
-    catch { $status.Text = $_.Exception.Message }
-})

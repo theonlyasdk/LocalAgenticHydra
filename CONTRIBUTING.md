@@ -11,6 +11,9 @@ and WPF, with no package restore and no build step.
 
 ## Run from source
 
+Run `LocalModelChat.ps1` to start the launcher without a console
+window, or run from a terminal:
+
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\LocalModelChat.ps1
 ```

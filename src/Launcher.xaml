@@ -4,6 +4,9 @@
         WindowStartupLocation="CenterScreen" Background="#141920" Foreground="#ECF2FA"
         FontFamily="Segoe UI" UseLayoutRounding="True">
     <Window.Resources>
+        <Style x:Key="TelemetryShimmer" TargetType="Border">
+            <Setter Property="IsHitTestVisible" Value="False"/>
+        </Style>
         <Style x:Key="ScrollPage" TargetType="RepeatButton">
             <Setter Property="Focusable" Value="False"/>
             <Setter Property="Template">
@@ -304,7 +307,12 @@
             <Setter Property="VerticalContentAlignment" Value="Center"/>
         </Style>
     </Window.Resources>
-    <ScrollViewer x:Name="LauncherScroll" VerticalScrollBarVisibility="Auto">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <ScrollViewer x:Name="LauncherScroll" Grid.Row="0" VerticalScrollBarVisibility="Auto">
     <StackPanel x:Name="LauncherContent" Margin="24" VerticalAlignment="Top">
         <DockPanel>
             <Button x:Name="LocalModelChatSettings" DockPanel.Dock="Right" Width="38" Height="38" Margin="8,0,0,0"
@@ -356,19 +364,53 @@
                 <TextBlock x:Name="ModelMemory" Foreground="#ACB9CA" TextAlignment="Right"/>
             </DockPanel>
         </Border>
-        <TextBlock x:Name="Status" Text="Ready to start llama-server." TextWrapping="Wrap"
-                   Foreground="#ACB9CA" FontSize="14" Margin="0,0,0,18" AutomationProperties.LiveSetting="Polite"/>
-        <DockPanel Margin="0,0,0,6">
+        <DockPanel Margin="0,0,0,5">
             <TextBlock Text="GPU memory" DockPanel.Dock="Left"/>
-            <TextBlock x:Name="Memory" TextAlignment="Right" Foreground="#ACB9CA"/>
+            <TextBlock x:Name="Memory" Text="Sampling..." TextAlignment="Right" Foreground="#ACB9CA"/>
         </DockPanel>
-        <ProgressBar x:Name="MemoryBar" ToolTip="VRAM used by all apps. For example, 6 / 8 GiB means about 2 GiB is free." Foreground="#77B9FE"/>
+        <Border Background="#202A36" CornerRadius="6" Height="42" ClipToBounds="True" Padding="1,0"
+                ToolTip="VRAM used by all apps over the last two minutes, sampled every two seconds. For example, 6 / 8 GiB means about 2 GiB is free."
+                AutomationProperties.Name="GPU memory usage graph">
+            <Grid>
+                <Viewbox Stretch="Fill">
+                    <Canvas x:Name="GpuMemoryGraph" Width="400" Height="48" ClipToBounds="True">
+                        <Line X1="0" Y1="12" X2="400" Y2="12" Stroke="#263446" StrokeThickness="1"/>
+                        <Line X1="0" Y1="24" X2="400" Y2="24" Stroke="#263446" StrokeThickness="1"/>
+                        <Line X1="0" Y1="36" X2="400" Y2="36" Stroke="#263446" StrokeThickness="1"/>
+                        <Polyline x:Name="GpuMemoryLine" Stroke="#77B9FE" StrokeThickness="2.5" StrokeLineJoin="Round"/>
+                    </Canvas>
+                </Viewbox>
+                <Border x:Name="GpuMemoryShimmer" Style="{StaticResource TelemetryShimmer}" CornerRadius="6" Margin="-1,0"/>
+            </Grid>
+        </Border>
+        <DockPanel Margin="0,10,0,5">
+            <TextBlock Text="GPU usage" DockPanel.Dock="Left"/>
+            <TextBlock x:Name="GpuUsageLabel" Text="Sampling..." TextAlignment="Right" Foreground="#ACB9CA"/>
+        </DockPanel>
+        <Border Background="#202A36" CornerRadius="6" Height="42" ClipToBounds="True" Padding="1,0"
+                ToolTip="GPU utilization over the last two minutes, sampled every two seconds."
+                AutomationProperties.Name="GPU usage graph">
+            <Grid>
+                <Viewbox Stretch="Fill">
+                    <Canvas x:Name="GpuUsageGraph" Width="400" Height="48" ClipToBounds="True">
+                        <Line X1="0" Y1="12" X2="400" Y2="12" Stroke="#263446" StrokeThickness="1"/>
+                        <Line X1="0" Y1="24" X2="400" Y2="24" Stroke="#263446" StrokeThickness="1"/>
+                        <Line X1="0" Y1="36" X2="400" Y2="36" Stroke="#263446" StrokeThickness="1"/>
+                        <Polyline x:Name="GpuUsageLine" Stroke="#77B9FE" StrokeThickness="2.5" StrokeLineJoin="Round"/>
+                    </Canvas>
+                </Viewbox>
+                <Border x:Name="GpuUsageShimmer" Style="{StaticResource TelemetryShimmer}" CornerRadius="6" Margin="-1,0"/>
+            </Grid>
+        </Border>
         <DockPanel Margin="0,10,0,5">
             <TextBlock Text="System RAM" DockPanel.Dock="Left"/>
             <TextBlock x:Name="RamLabel" Text="Reading..." TextAlignment="Right" Foreground="#ACB9CA"/>
         </DockPanel>
-        <ProgressBar x:Name="RamBar" Foreground="#77B9FE" AutomationProperties.Name="System RAM usage"
-                     ToolTip="Physical RAM used by Windows and all running apps."/>
+        <Grid>
+            <ProgressBar x:Name="RamBar" Foreground="#77B9FE" AutomationProperties.Name="System RAM usage"
+                         ToolTip="Physical RAM used by Windows and all running apps."/>
+            <Border x:Name="RamBarShimmer" Style="{StaticResource TelemetryShimmer}" CornerRadius="4"/>
+        </Grid>
         <TextBlock x:Name="RamPressure" Text="Low available RAM. Windows may page to disk." TextWrapping="Wrap"
                    Foreground="#F1C489" Visibility="Collapsed" Margin="0,5,0,0"
                    ToolTip="Shown when less than 1 GiB of physical RAM is available."/>
@@ -376,8 +418,30 @@
             <TextBlock Text="CPU usage" DockPanel.Dock="Left"/>
             <TextBlock x:Name="CpuLabel" Text="Sampling..." TextAlignment="Right" Foreground="#ACB9CA"/>
         </DockPanel>
-        <ProgressBar x:Name="CpuBar" Foreground="#77B9FE" AutomationProperties.Name="CPU usage"
-                     ToolTip="Total CPU utilization across all logical processors."/>
+        <Border Background="#202A36" CornerRadius="6" Height="42" ClipToBounds="True" Padding="1,0"
+                ToolTip="Total CPU utilization across all logical processors over the last two minutes, sampled every two seconds."
+                AutomationProperties.Name="CPU usage graph">
+            <Grid>
+                <Viewbox Stretch="Fill">
+                    <Canvas x:Name="CpuUsageGraph" Width="400" Height="48" ClipToBounds="True">
+                        <Line X1="0" Y1="12" X2="400" Y2="12" Stroke="#263446" StrokeThickness="1"/>
+                        <Line X1="0" Y1="24" X2="400" Y2="24" Stroke="#263446" StrokeThickness="1"/>
+                        <Line X1="0" Y1="36" X2="400" Y2="36" Stroke="#263446" StrokeThickness="1"/>
+                        <Polyline x:Name="CpuUsageLine" Stroke="#77B9FE" StrokeThickness="2.5" StrokeLineJoin="Round"/>
+                    </Canvas>
+                </Viewbox>
+                <Border x:Name="CpuUsageShimmer" Style="{StaticResource TelemetryShimmer}" CornerRadius="6" Margin="-1,0"/>
+            </Grid>
+        </Border>
+        <DockPanel Margin="0,10,0,5">
+            <TextBlock Text="Disk page usage" DockPanel.Dock="Left"/>
+            <TextBlock x:Name="PageLabel" Text="Reading..." TextAlignment="Right" Foreground="#ACB9CA"/>
+        </DockPanel>
+        <Grid>
+            <ProgressBar x:Name="PageBar" Foreground="#77B9FE" AutomationProperties.Name="Disk page usage"
+                         ToolTip="Windows page file usage. High values mean RAM is full and Windows is paging to disk."/>
+            <Border x:Name="PageBarShimmer" Style="{StaticResource TelemetryShimmer}" CornerRadius="4"/>
+        </Grid>
         <TextBlock x:Name="DecodeSpeed" Foreground="#ACB9CA" Visibility="Collapsed" Margin="0,8,0,0"
                    ToolTip="Generation speed for the last completed reply. Prompt processing is measured separately."/>
         <Border Height="16"/>
@@ -462,4 +526,11 @@
         </Grid>
     </StackPanel>
     </ScrollViewer>
+        <Border x:Name="StatusBar" Grid.Row="1" Background="#202A36" BorderBrush="#3B4C60" BorderThickness="0,1,0,0" Padding="14,6">
+            <TextBlock x:Name="Status" Text="Ready to start the local server." TextWrapping="NoWrap"
+                       TextTrimming="CharacterEllipsis" Foreground="#ACB9CA" FontSize="12"
+                       AutomationProperties.LiveSetting="Polite"
+                       ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+        </Border>
+    </Grid>
 </Window>
