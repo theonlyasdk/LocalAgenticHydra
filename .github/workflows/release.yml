@@ -12,25 +12,33 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Run tests
-        shell: pwsh
-        run: ./tests/Run-Tests.ps1
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
       - name: Check the version
         shell: pwsh
         run: |
           $tag = '${{ github.ref_name }}'.TrimStart('v')
-          . ./src/Common.ps1
-          if ($script:appVersion -ne $tag) {
-            throw "Tag $tag does not match the app version $($script:appVersion) in src/Common.ps1."
+          [xml]$proj = Get-Content src/LocalModelChat/LocalModelChat.csproj
+          $ver = $proj.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+          if ($ver -ne $tag) {
+            throw "Tag $tag does not match the project version $ver in LocalModelChat.csproj."
           }
+          $paths = Get-Content src/LocalModelChat/Core/AppPaths.cs -Raw
+          if ($paths -notmatch ('AppVersion\s*=\s*"' + [regex]::Escape($tag) + '"')) {
+            throw "Tag $tag does not match AppPaths.AppVersion in src/LocalModelChat/Core/AppPaths.cs."
+          }
+      - name: Build
+        run: dotnet build LocalModelChat.sln --configuration Release --nologo
+      - name: Run tests
+        run: dotnet run --configuration Release --no-build --project tests/LocalModelChat.Tests/LocalModelChat.Tests.csproj
       - name: Package
         shell: pwsh
         run: |
           $tag = '${{ github.ref_name }}'.TrimStart('v')
           $stage = Join-Path $env:RUNNER_TEMP 'LocalModelChat'
-          New-Item -ItemType Directory -Path $stage | Out-Null
-          Copy-Item LocalModelChat.ps1, README.md, CHANGELOG.md, CONTRIBUTING.md, LICENSE -Destination $stage
-          Copy-Item src, assets -Destination $stage -Recurse
+          dotnet publish src/LocalModelChat/LocalModelChat.csproj -c Release -r win-x64 --self-contained false -o $stage
+          Copy-Item README.md, CHANGELOG.md, CONTRIBUTING.md, LICENSE -Destination $stage
           $zip = Join-Path $env:RUNNER_TEMP "LocalModelChat-$tag.zip"
           Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip
           "ZIP=$zip" | Out-File -FilePath $env:GITHUB_ENV -Append

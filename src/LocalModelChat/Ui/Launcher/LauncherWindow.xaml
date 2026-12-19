@@ -1,0 +1,242 @@
+<Window x:Class="LocalModelChat.Ui.Launcher.LauncherWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:LocalModelChat.Ui.Controls"
+        xmlns:helpers="clr-namespace:LocalModelChat.Ui.Helpers"
+        Title="Local Model Chat" Width="480" SizeToContent="Height" ResizeMode="NoResize"
+        WindowStartupLocation="CenterScreen" Background="#141920" Foreground="#ECF2FA"
+        FontFamily="Segoe UI" UseLayoutRounding="True"
+        Icon="pack://application:,,,/LocalModelChat;component/Assets/LocalModelChat.ico">
+    <DockPanel>
+        <controls:TitleBar DockPanel.Dock="Top" ShowMaximize="False"/>
+        <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <ScrollViewer x:Name="LauncherScroll" Grid.Row="0" VerticalScrollBarVisibility="Auto">
+            <StackPanel x:Name="LauncherContent" Margin="24" VerticalAlignment="Top">
+                <DockPanel>
+                    <Button x:Name="LocalModelChatSettings" DockPanel.Dock="Right" Width="38" Height="38" Margin="8,0,0,0"
+                            VerticalAlignment="Center" Background="#263446" Foreground="#ECF2FA"
+                            ToolTip="Settings" AutomationProperties.Name="Settings" Click="Settings_OnClick"/>
+                    <TextBlock Text="Local Model Chat" FontFamily="Segoe UI Light" FontSize="34" VerticalAlignment="Center"/>
+                </DockPanel>
+                <DockPanel Margin="0,5,0,0">
+                    <Button x:Name="ModelsFolder" Content="Open models folder" DockPanel.Dock="Right" Width="126" Height="30"
+                            FontSize="12" Background="#263446" Foreground="#ECF2FA" Margin="8,0,0,0"
+                            AutomationProperties.Name="Open models folder" Click="ModelsFolder_OnClick"/>
+                    <TextBlock x:Name="LibrarySummary" VerticalAlignment="Center" Foreground="#ACB9CA" TextTrimming="CharacterEllipsis"/>
+                </DockPanel>
+                <Label Content="_Model" Target="{Binding ElementName=ModelPicker}" Foreground="#ACB9CA" Padding="0,0,0,4" Margin="0,12,0,0"/>
+                <DockPanel Margin="0,0,0,12">
+                    <Button x:Name="DownloadButton" DockPanel.Dock="Right" Content="Download" ToolTip="Find and download a GGUF model from Hugging Face."
+                            Height="34" Width="84" Margin="8,0,0,0" FontSize="13" Background="#263446" Foreground="#ECF2FA" Click="Download_OnClick"/>
+                    <Button x:Name="BrowseButton" DockPanel.Dock="Right" Content="Browse..." ToolTip="Choose a GGUF from disk, such as a Q4_K_M model. For a split file, choose the first shard." Height="34" Width="84"
+                            Margin="8,0,0,0" FontSize="13" Background="#263446" Foreground="#ECF2FA" Click="Browse_OnClick"/>
+                    <ComboBox x:Name="ModelPicker" Style="{StaticResource DarkDropdown}"
+                              helpers:UiProps.Placeholder="No models available"
+                              helpers:UiProps.EmptyText="No models found. Click Download or Browse."
+                              TextSearch.TextPath="Name" SelectionChanged="ModelPicker_OnSelectionChanged"
+                              AutomationProperties.Name="Model" ToolTip="Select an installed GGUF model. Type a name to jump to it.">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate>
+                                <DockPanel>
+                                    <Path DockPanel.Dock="Right" Stroke="#A5E4C2" StrokeThickness="2" Data="M 1,6 L 5,10 L 13,2"
+                                          VerticalAlignment="Center" Margin="8,0,0,0" ToolTip="Downloaded" AutomationProperties.Name="Downloaded">
+                                        <Path.Style>
+                                            <Style TargetType="Path">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Downloaded}" Value="True">
+                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Path.Style>
+                                    </Path>
+                                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+                                </DockPanel>
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
+                </DockPanel>
+                <Border Background="#202B39" CornerRadius="6" Padding="10,7" Margin="0,0,0,12"
+                        ToolTip="Estimated from the combined GGUF file size. llama-server also needs memory for the context cache and runtime buffers. GPU offload determines how much goes to VRAM.">
+                    <DockPanel>
+                        <TextBlock Text="Model memory estimate" DockPanel.Dock="Left"/>
+                        <TextBlock x:Name="ModelMemory" Foreground="#ACB9CA" TextAlignment="Right"/>
+                    </DockPanel>
+                </Border>
+                <DockPanel Margin="0,0,0,5">
+                    <TextBlock Text="GPU memory" DockPanel.Dock="Left"/>
+                    <TextBlock x:Name="Memory" Text="Sampling..." TextAlignment="Right" Foreground="#ACB9CA"/>
+                </DockPanel>
+                <Border Background="#202A36" CornerRadius="6" Height="42" ClipToBounds="True" Padding="1,0"
+                        ToolTip="VRAM used by all apps over the last two minutes, sampled every two seconds. For example, 6 / 8 GiB means about 2 GiB is free."
+                        AutomationProperties.Name="GPU memory usage graph">
+                    <Grid>
+                        <Viewbox Stretch="Fill">
+                            <Canvas x:Name="GpuMemoryGraph" Width="400" Height="48" ClipToBounds="True">
+                                <Line X1="0" Y1="12" X2="400" Y2="12" Stroke="#263446" StrokeThickness="1"/>
+                                <Line X1="0" Y1="24" X2="400" Y2="24" Stroke="#263446" StrokeThickness="1"/>
+                                <Line X1="0" Y1="36" X2="400" Y2="36" Stroke="#263446" StrokeThickness="1"/>
+                                <Polyline x:Name="GpuMemoryLine" Stroke="#77B9FE" StrokeThickness="2.5" StrokeLineJoin="Round"/>
+                            </Canvas>
+                        </Viewbox>
+                        <Border x:Name="GpuMemoryShimmer" Style="{StaticResource TelemetryShimmer}" CornerRadius="6" Margin="-1,0"/>
+                    </Grid>
+                </Border>
+                <DockPanel Margin="0,10,0,5">
+                    <TextBlock Text="GPU usage" DockPanel.Dock="Left"/>
+                    <TextBlock x:Name="GpuUsageLabel" Text="Sampling..." TextAlignment="Right" Foreground="#ACB9CA"/>
+                </DockPanel>
+                <Border Background="#202A36" CornerRadius="6" Height="42" ClipToBounds="True" Padding="1,0"
+                        ToolTip="GPU utilization over the last two minutes, sampled every two seconds."
+                        AutomationProperties.Name="GPU usage graph">
+                    <Grid>
+                        <Viewbox Stretch="Fill">
+                            <Canvas x:Name="GpuUsageGraph" Width="400" Height="48" ClipToBounds="True">
+                                <Line X1="0" Y1="12" X2="400" Y2="12" Stroke="#263446" StrokeThickness="1"/>
+                                <Line X1="0" Y1="24" X2="400" Y2="24" Stroke="#263446" StrokeThickness="1"/>
+                                <Line X1="0" Y1="36" X2="400" Y2="36" Stroke="#263446" StrokeThickness="1"/>
+                                <Polyline x:Name="GpuUsageLine" Stroke="#77B9FE" StrokeThickness="2.5" StrokeLineJoin="Round"/>
+                            </Canvas>
+                        </Viewbox>
+                        <Border x:Name="GpuUsageShimmer" Style="{StaticResource TelemetryShimmer}" CornerRadius="6" Margin="-1,0"/>
+                    </Grid>
+                </Border>
+                <DockPanel Margin="0,10,0,5">
+                    <TextBlock Text="System RAM" DockPanel.Dock="Left"/>
+                    <TextBlock x:Name="RamLabel" Text="Reading..." TextAlignment="Right" Foreground="#ACB9CA"/>
+                </DockPanel>
+                <Grid>
+                    <ProgressBar x:Name="RamBar" Foreground="#77B9FE" AutomationProperties.Name="System RAM usage"
+                                 ToolTip="Physical RAM used by Windows and all running apps."/>
+                    <Border x:Name="RamBarShimmer" Style="{StaticResource TelemetryShimmer}" CornerRadius="4"/>
+                </Grid>
+                <TextBlock x:Name="RamPressure" Text="Low available RAM. Windows may page to disk." TextWrapping="Wrap"
+                           Foreground="#F1C489" Visibility="Collapsed" Margin="0,5,0,0"
+                           ToolTip="Shown when less than 1 GiB of physical RAM is available."/>
+                <DockPanel Margin="0,10,0,5">
+                    <TextBlock Text="CPU usage" DockPanel.Dock="Left"/>
+                    <TextBlock x:Name="CpuLabel" Text="Sampling..." TextAlignment="Right" Foreground="#ACB9CA"/>
+                </DockPanel>
+                <Border Background="#202A36" CornerRadius="6" Height="42" ClipToBounds="True" Padding="1,0"
+                        ToolTip="Total CPU utilization across all logical processors over the last two minutes, sampled every two seconds."
+                        AutomationProperties.Name="CPU usage graph">
+                    <Grid>
+                        <Viewbox Stretch="Fill">
+                            <Canvas x:Name="CpuUsageGraph" Width="400" Height="48" ClipToBounds="True">
+                                <Line X1="0" Y1="12" X2="400" Y2="12" Stroke="#263446" StrokeThickness="1"/>
+                                <Line X1="0" Y1="24" X2="400" Y2="24" Stroke="#263446" StrokeThickness="1"/>
+                                <Line X1="0" Y1="36" X2="400" Y2="36" Stroke="#263446" StrokeThickness="1"/>
+                                <Polyline x:Name="CpuUsageLine" Stroke="#77B9FE" StrokeThickness="2.5" StrokeLineJoin="Round"/>
+                            </Canvas>
+                        </Viewbox>
+                        <Border x:Name="CpuUsageShimmer" Style="{StaticResource TelemetryShimmer}" CornerRadius="6" Margin="-1,0"/>
+                    </Grid>
+                </Border>
+                <DockPanel Margin="0,10,0,5">
+                    <TextBlock Text="Disk page usage" DockPanel.Dock="Left"/>
+                    <TextBlock x:Name="PageLabel" Text="Reading..." TextAlignment="Right" Foreground="#ACB9CA"/>
+                </DockPanel>
+                <Grid>
+                    <ProgressBar x:Name="PageBar" Foreground="#77B9FE" AutomationProperties.Name="Disk page usage"
+                                 ToolTip="Windows page file usage. High values mean RAM is full and Windows is paging to disk."/>
+                    <Border x:Name="PageBarShimmer" Style="{StaticResource TelemetryShimmer}" CornerRadius="4"/>
+                </Grid>
+                <TextBlock x:Name="DecodeSpeed" Foreground="#ACB9CA" Visibility="Collapsed" Margin="0,8,0,0"
+                           ToolTip="Generation speed for the last completed reply. Prompt processing is measured separately."/>
+                <Border Height="16"/>
+                <Expander x:Name="Advanced" Header="Advanced settings" Foreground="#ECF2FA" Margin="0,0,0,14"
+                          ToolTip="Show or hide launch settings such as context size and cache limits.">
+                    <StackPanel Margin="0,8,0,0">
+                        <TextBlock Text="Leave fields blank to use defaults. Settings apply on the next start."
+                                   Foreground="#ACB9CA" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                        <UniformGrid Columns="2">
+                            <StackPanel Margin="0,0,10,8">
+                                <Label Content="Context (tokens)" Target="{Binding ElementName=ContextSize}" Foreground="#ACB9CA" Padding="0,0,0,4"/>
+                                <TextBox x:Name="ContextSize" Tag="Model default / e.g. 16384" ToolTip="Maximum total tokens in the conversation. Try 16384 to reduce memory use, or 32768 for more room."/>
+                            </StackPanel>
+                            <StackPanel Margin="0,0,10,8">
+                                <Label Content="KV cache type" Target="{Binding ElementName=KvType}" Foreground="#ACB9CA" Padding="0,0,0,4"/>
+                                <ComboBox x:Name="KvType" Style="{StaticResource DarkDropdown}" AutomationProperties.Name="KV cache type" ToolTip="Precision of the attention cache. Try q8_0 to save VRAM or f16 for full precision."/>
+                            </StackPanel>
+                            <StackPanel Margin="0,0,10,8">
+                                <Label Content="GPU expert cache (MiB)" Target="{Binding ElementName=ExpertCache}" Foreground="#ACB9CA" Padding="0,0,0,4"/>
+                                <TextBox x:Name="ExpertCache" Tag="Default / 0 MiB" ToolTip="GPU cache for experts stored in RAM. Try 512 MiB. Enter 0 to disable it."/>
+                            </StackPanel>
+                            <StackPanel Margin="0,0,10,8">
+                                <Label Content="GPU layers" Target="{Binding ElementName=GpuLayers}" Foreground="#ACB9CA" Padding="0,0,0,4"/>
+                                <TextBox x:Name="GpuLayers" Tag="Auto / e.g. 24" ToolTip="Number of model layers to offload to the GPU. Try 24, or enter 0 to offload no layers."/>
+                            </StackPanel>
+                            <StackPanel Margin="0,0,10,8">
+                                <Label Content="Expert layers on CPU" Target="{Binding ElementName=CpuExperts}" Foreground="#ACB9CA" Padding="0,0,0,4"/>
+                                <TextBox x:Name="CpuExperts" Tag="Model default / e.g. 23" ToolTip="MoE only. Keep experts for this many layers on the CPU. Try 23 for Gemma 26B."/>
+                            </StackPanel>
+                            <StackPanel Margin="0,0,10,8">
+                                <Label Content="CPU threads" Target="{Binding ElementName=Threads}" Foreground="#ACB9CA" Padding="0,0,0,4"/>
+                                <TextBox x:Name="Threads" Tag="Auto / e.g. 6" ToolTip="CPU worker threads used for token generation. Try 6 on a six-core CPU."/>
+                            </StackPanel>
+                            <StackPanel Margin="0,0,10,8">
+                                <Label Content="Prompt batch size" Target="{Binding ElementName=BatchSize}" Foreground="#ACB9CA" Padding="0,0,0,4"/>
+                                <TextBox x:Name="BatchSize" Tag="Default / 256" ToolTip="Maximum prompt tokens in a batch. Try 128 to reduce peak memory or 256 for the launcher default."/>
+                            </StackPanel>
+                            <StackPanel Margin="0,0,10,8">
+                                <Label Content="Parallel slots" Target="{Binding ElementName=ParallelSlots}" Foreground="#ACB9CA" Padding="0,0,0,4"/>
+                                <TextBox x:Name="ParallelSlots" Tag="Default / 1" ToolTip="Concurrent requests the server can handle. Each slot adds memory for its own context. Try 1 for one chat, or 2 to 4 for an API shared with tools."/>
+                            </StackPanel>
+                            <StackPanel Margin="0,0,10,8">
+                                <Label Content="VRAM headroom (MiB)" Target="{Binding ElementName=Headroom}" Foreground="#ACB9CA" Padding="0,0,0,4"/>
+                                <TextBox x:Name="Headroom" Tag="Default / 1536 MiB" ToolTip="VRAM that automatic fitting aims to leave free. Try 1536 MiB or 2048 MiB if other apps need the GPU."/>
+                            </StackPanel>
+                            <StackPanel Margin="0,0,10,8">
+                                <Label Content="RAM prompt cache (MiB)" Target="{Binding ElementName=PromptCache}" Foreground="#ACB9CA" Padding="0,0,0,4"/>
+                                <TextBox x:Name="PromptCache" Tag="Server default / e.g. 512" ToolTip="Maximum RAM used to store reusable prompt states. Try 512 MiB, or enter 0 to disable this cache."/>
+                            </StackPanel>
+                        </UniformGrid>
+                        <Button x:Name="ResetSettings" Content="Reset settings" ToolTip="Clear overrides and restore the model defaults." Background="#263446" Foreground="#ECF2FA"
+                                Height="32" Width="112" FontSize="13" HorizontalAlignment="Left" Click="ResetSettings_OnClick"/>
+                    </StackPanel>
+                </Expander>
+                <Expander x:Name="ServerMenu" Header="llama.cpp server details" Margin="0,0,0,14"
+                          Expanded="ServerMenu_OnExpanded" Collapsed="ServerMenu_OnCollapsed">
+                    <StackPanel Margin="0,8,0,0">
+                        <CheckBox x:Name="LanAccess" Content="Allow access from other devices" Foreground="#ECF2FA"/>
+                        <TextBlock Text="Applies on next start and asks for confirmation. The API uses HTTP without encryption, so enable this only on a trusted network."
+                                   Foreground="#ACB9CA" TextWrapping="Wrap" Margin="0,5,0,8"/>
+                        <TextBox x:Name="ServerDetails" IsReadOnly="True" Height="Auto" MinHeight="34" Padding="7,6"
+                                 VerticalContentAlignment="Top" TextWrapping="Wrap" MaxHeight="160" VerticalScrollBarVisibility="Auto"
+                                 AutomationProperties.Name="llama.cpp connection details"
+                                 ToolTip="Select and copy the base URL, model ID, or API key."/>
+                    </StackPanel>
+                </Expander>
+                <Button x:Name="StartButton" Content="Start Model and OpenCode" ToolTip="Load the selected model and open the OpenCode CLI when the server is ready." Background="#77B9FE" Foreground="#0D233A" Click="Start_OnClick"/>
+                <Grid Margin="0,10,0,0">
+                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="10"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                    <Button x:Name="StartServerButton" Content="Start Server Only" Background="#263446" Foreground="#ECF2FA" Height="42" FontSize="14" Click="StartServer_OnClick"/>
+                    <Button x:Name="OpenChat" Grid.Column="2" Content="Open Chat" Background="#263446" Foreground="#ECF2FA" Height="42" FontSize="14" Click="OpenChat_OnClick"/>
+                </Grid>
+                <Grid Margin="0,12,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition Width="76"/>
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="LogButton" Content="View server log" Background="#202B39" Foreground="#DFE9F6"
+                            Height="34" FontSize="13" IsEnabled="False" ToolTip="Open the last server log to check startup or memory errors." Click="Log_OnClick"/>
+                    <Button x:Name="CopyApiUrl" Grid.Column="2" Content="Copy local API URL" Background="#202B39" Foreground="#DFE9F6"
+                            Height="34" FontSize="13" IsEnabled="False" ToolTip="Copy the API base URL for clients on this PC." Click="CopyApiUrl_OnClick"/>
+                    <Button x:Name="AboutButton" Grid.Column="4" Content="About" Background="#202B39" Foreground="#DFE9F6"
+                            Height="34" FontSize="13" ToolTip="Show launcher information and credits." Click="About_OnClick"/>
+                </Grid>
+            </StackPanel>
+        </ScrollViewer>
+        <Border x:Name="StatusBar" Grid.Row="1" Background="#202A36" BorderBrush="#3B4C60" BorderThickness="0,1,0,0" Padding="14,6">
+            <TextBlock x:Name="Status" Text="Ready to start the local server." TextWrapping="NoWrap"
+                       TextTrimming="CharacterEllipsis" Foreground="#ACB9CA" FontSize="12"
+                       AutomationProperties.LiveSetting="Polite"
+                       ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+        </Border>
+    </Grid>
+    </DockPanel>
+</Window>

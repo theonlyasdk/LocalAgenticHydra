@@ -95,11 +95,10 @@ Print the version:
 By default, models come from:
 
 ```
-%APPDATA%\Atomic Chat\data\llamacpp\models
+%LOCALAPPDATA%\ASDK\LocalModelChat\Models
 ```
 
-That is the library used by Atomic Chat, so an existing installation works
-without moving files. To use another folder:
+To use another folder:
 
 1. Open **Settings**.
 2. Under **Model library**, choose **Change...**.
@@ -156,18 +155,19 @@ HTTP, with no TLS. Use this only on a trusted network.
 
 | Path | Contents |
 | --- | --- |
-| `%APPDATA%\Atomic Chat\data\llamacpp\models` | Default GGUF model library |
-| `%LOCALAPPDATA%\ASDK\Local Model Chat\Settings.json` | Saved settings |
-| `%LOCALAPPDATA%\ASDK\Local Model Chat\Chats.json` | Saved conversations |
-| `%LOCALAPPDATA%\ASDK\Local Model Chat\app.log` | Startup, download, and server errors |
-| `%LOCALAPPDATA%\ASDK\Local Model Chat\Runtimes` | Managed llama.cpp builds |
-| `%LOCALAPPDATA%\ASDK\Local Model Chat\Workspace` | OpenCode working folder |
+| `%LOCALAPPDATA%\ASDK\LocalModelChat\Models` | Default GGUF model library |
+| `%LOCALAPPDATA%\ASDK\LocalModelChat\Config\Settings.json` | Saved settings |
+| `%LOCALAPPDATA%\ASDK\LocalModelChat\Data\Chats.json` | Saved conversations |
+| `%LOCALAPPDATA%\ASDK\LocalModelChat\Data\Prompts.json` | Saved prompt library |
+| `%LOCALAPPDATA%\ASDK\LocalModelChat\Logs\App.log` | Startup, download, and server errors |
+| `%LOCALAPPDATA%\ASDK\LocalModelChat\Runtimes` | Managed llama.cpp builds |
+| `%LOCALAPPDATA%\ASDK\LocalModelChat\Workspace` | OpenCode working folder |
 
-**Settings > Open app log** opens `app.log` in Notepad. The log rotates to
-`app.log.1` when it reaches 1 MB.
+**Settings > Open app log** opens `App.log` in Notepad. The log rotates to
+`App.log.1` when it reaches 1 MB.
 
-Data from the old `Gemma OpenCode` folder is migrated automatically on first
-start.
+Run `scripts/Migrate-Data.ps1` to move existing settings, chats, runtimes, and
+model folders from previous locations into `%LOCALAPPDATA%\ASDK\LocalModelChat`.
 
 ## Troubleshooting
 

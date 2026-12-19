@@ -1,0 +1,62 @@
+// Strongly typed persisted application settings with cloning.
+namespace LocalModelChat.Core;
+
+public sealed class AppSettings
+{
+    public string RuntimeSource { get; set; } = "Auto";
+    public string RuntimePath { get; set; } = "";
+    public string RuntimeDevice { get; set; } = "Auto";
+    public string RuntimePackage { get; set; } = "cpu";
+    public string ChatServer { get; set; } = "Local";
+    public string ServerUrl { get; set; } = "";
+    public string ServerModel { get; set; } = "";
+    public string ServerSecret { get; set; } = "";
+    public string LastModelPath { get; set; } = "";
+    public List<string> ServerModels { get; set; } = new();
+    public string ModelRoot { get; set; } = "";
+    public string TunedModelPath { get; set; } = "";
+    public int ReplyTokens { get; set; } = 2048;
+    public string Temperature { get; set; } = "";
+    public bool AutoTitles { get; set; } = true;
+    public bool TokenFade { get; set; } = true;
+    public bool SmoothScroll { get; set; } = true;
+    public string ChatAutoStart { get; set; } = "Ask";
+    public string SendShortcut { get; set; } = "Enter";
+    public bool ThinkingRandom { get; set; } = true;
+    public string ThinkingPattern { get; set; } = "tap";
+    public string DefaultContext { get; set; } = "";
+    public string DefaultThreads { get; set; } = "";
+    public string DefaultBatch { get; set; } = "";
+    public string DefaultHeadroom { get; set; } = "";
+    public bool DefaultLan { get; set; }
+
+    public AppSettings Clone() => new()
+    {
+        RuntimeSource = RuntimeSource,
+        RuntimePath = RuntimePath,
+        RuntimeDevice = RuntimeDevice,
+        RuntimePackage = RuntimePackage,
+        ChatServer = ChatServer,
+        ServerUrl = ServerUrl,
+        ServerModel = ServerModel,
+        ServerSecret = ServerSecret,
+        LastModelPath = LastModelPath,
+        ServerModels = ServerModels != null ? new List<string>(ServerModels) : new List<string>(),
+        ModelRoot = ModelRoot,
+        TunedModelPath = TunedModelPath,
+        ReplyTokens = ReplyTokens,
+        Temperature = Temperature,
+        AutoTitles = AutoTitles,
+        TokenFade = TokenFade,
+        SmoothScroll = SmoothScroll,
+        ChatAutoStart = ChatAutoStart,
+        SendShortcut = SendShortcut,
+        ThinkingRandom = ThinkingRandom,
+        ThinkingPattern = ThinkingPattern,
+        DefaultContext = DefaultContext,
+        DefaultThreads = DefaultThreads,
+        DefaultBatch = DefaultBatch,
+        DefaultHeadroom = DefaultHeadroom,
+        DefaultLan = DefaultLan
+    };
+}

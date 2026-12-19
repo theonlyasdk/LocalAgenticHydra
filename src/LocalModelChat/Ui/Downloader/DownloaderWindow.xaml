@@ -1,0 +1,249 @@
+<Window x:Class="LocalModelChat.Ui.Downloader.DownloaderWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:LocalModelChat.Ui.Controls"
+        Title="Download a model" Width="920" Height="697" MinWidth="716" MinHeight="522"
+        MaxHeight="{Binding Source={x:Static SystemParameters.WorkArea}, Path=Height}"
+        ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
+        Background="#141920" Foreground="#ECF2FA" FontFamily="Segoe UI" UseLayoutRounding="True">
+    <Window.Resources>
+        <Style TargetType="ListBox">
+            <Setter Property="Background" Value="#19212B"/>
+            <Setter Property="BorderBrush" Value="#3B4C60"/>
+            <Setter Property="Foreground" Value="#ECF2FA"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="4"/>
+            <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto"/>
+            <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
+            <Setter Property="ScrollViewer.CanContentScroll" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBox">
+                        <Border CornerRadius="8" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}">
+                            <ScrollViewer Background="{TemplateBinding Background}" Focusable="False"
+                                          CanContentScroll="{TemplateBinding ScrollViewer.CanContentScroll}"
+                                          HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}"
+                                          VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}">
+                                <ItemsPresenter/>
+                            </ScrollViewer>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="ListBoxItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Row" Padding="9,7" CornerRadius="5" Background="Transparent"
+                                BorderThickness="1" BorderBrush="Transparent">
+                            <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Row" Property="Background" Value="#263446"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Row" Property="Background" Value="#233F5C"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Row" Property="BorderBrush" Value="#77B9FE"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="FitBadge" TargetType="Border">
+            <Setter Property="CornerRadius" Value="4"/>
+            <Setter Property="Padding" Value="6,2"/>
+            <Setter Property="Background" Value="#293A4E"/>
+            <Setter Property="TextElement.Foreground" Value="#BCD2EC"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Fit}" Value="Fits">
+                    <Setter Property="Background" Value="#1F3B32"/>
+                    <Setter Property="TextElement.Foreground" Value="#A5E4C2"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Fit}" Value="Offload">
+                    <Setter Property="Background" Value="#453823"/>
+                    <Setter Property="TextElement.Foreground" Value="#F4CB85"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Fit}" Value="Unlikely">
+                    <Setter Property="Background" Value="#482C37"/>
+                    <Setter Property="TextElement.Foreground" Value="#F6B0C3"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </Window.Resources>
+    <DockPanel>
+        <controls:TitleBar DockPanel.Dock="Top" ShowMinimize="False"/>
+        <Grid Margin="24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <StackPanel>
+            <TextBlock Text="Download a model" FontFamily="Segoe UI Light" FontSize="30"/>
+            <TextBlock Text="Browse public GGUF models on Hugging Face." Foreground="#ACB9CA" Margin="0,3,0,16"/>
+        </StackPanel>
+        <DockPanel Grid.Row="1" Margin="0,0,0,12">
+            <Button x:Name="HubSearchButton" DockPanel.Dock="Right" Width="98" Height="36" Margin="8,0,0,0"
+                    FontSize="13" Background="#263446" Foreground="#ECF2FA" IsDefault="True" AutomationProperties.Name="Search" Click="Search_OnClick">
+                <StackPanel Orientation="Horizontal">
+                    <Path Data="M 11,6 A 5,5 0 1 1 1,6 A 5,5 0 1 1 11,6 M 9.5,9.5 L 14,14"
+                          Stroke="#ACD4FF" StrokeThickness="1.5" StrokeEndLineCap="Round" VerticalAlignment="Center" Margin="0,0,7,0"/>
+                    <TextBlock Text="Search"/>
+                </StackPanel>
+            </Button>
+            <ComboBox x:Name="HubSizeFilter" DockPanel.Dock="Right" Width="120" Height="36" Margin="8,0,0,0"
+                      Style="{DynamicResource DarkDropdown}" AutomationProperties.Name="Filter by model parameters" SelectionChanged="SizeFilter_OnSelectionChanged"/>
+            <TextBox x:Name="HubQuery" Height="36" Tag="Search by model name or paste an owner/repository ID"
+                     AutomationProperties.Name="Search Hugging Face models"/>
+        </DockPanel>
+        <Border Grid.Row="2" Background="#202A36" CornerRadius="6" Padding="10,7" Margin="0,0,0,12"
+                ToolTip="Memory estimates add 15% to the GGUF size, with at least 1 GiB for runtime and context overhead. Actual memory varies with context size and offload. VRAM shown here excludes the launcher headroom setting.">
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Right" Text="Approximate fit" Foreground="#ACB9CA" Margin="8,0,0,0"/>
+                <Path DockPanel.Dock="Left" Data="M 4,4 H 12 V 12 H 4 Z M 6,6 H 10 V 10 H 6 Z M 1,6 H 4 M 1,10 H 4 M 12,6 H 15 M 12,10 H 15 M 6,1 V 4 M 10,1 V 4 M 6,12 V 15 M 10,12 V 15"
+                      Stroke="#77B9FE" StrokeThickness="1.4" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                <TextBlock x:Name="HubMemoryBudget" TextTrimming="CharacterEllipsis"/>
+            </DockPanel>
+        </Border>
+        <Grid Grid.Row="3">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition Width="14"/><ColumnDefinition Width="3*"/></Grid.ColumnDefinitions>
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+            <DockPanel Margin="0,0,0,6">
+                <ComboBox x:Name="HubRepoSort" DockPanel.Dock="Right" Width="153" Height="30" Margin="6,0,0,0"
+                          Style="{DynamicResource DarkDropdown}" AutomationProperties.Name="Sort repositories"
+                          ToolTip="Sort the repositories in the current results." SelectionChanged="RepoSort_OnSelectionChanged"/>
+                <TextBlock x:Name="HubResultsHeading" Text="Repositories" FontWeight="SemiBold" VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis"/>
+            </DockPanel>
+            <DockPanel Grid.Column="2" Margin="0,0,0,6">
+                <ComboBox x:Name="HubFileSort" DockPanel.Dock="Right" Width="150" Height="30" Margin="6,0,0,0"
+                          Style="{DynamicResource DarkDropdown}" AutomationProperties.Name="Sort GGUF files" SelectionChanged="FileSort_OnSelectionChanged"/>
+                <TextBlock x:Name="HubFilesHeading" Text="GGUF variants" FontWeight="SemiBold" VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis"/>
+            </DockPanel>
+            <ListBox x:Name="HubRepositories" Grid.Row="1" AutomationProperties.Name="Hugging Face repositories" SelectionChanged="Repositories_OnSelectionChanged">
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <DockPanel ToolTip="{Binding Details}">
+                            <Border x:Name="RepositoryIcon" DockPanel.Dock="Left" Width="28" Height="28" Background="#293A4E" CornerRadius="6"
+                                    Margin="0,0,8,0" VerticalAlignment="Center">
+                                <Path x:Name="RepositoryGlyph" Data="M 8,1 L 15,5 L 15,12 L 8,16 L 1,12 L 1,5 Z M 1,5 L 8,9 L 15,5 M 8,9 L 8,16"
+                                      Stroke="#A7D1FF" StrokeThickness="1.25" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <StackPanel>
+                                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
+                                <TextBlock Text="{Binding Summary}" TextTrimming="CharacterEllipsis" Foreground="#ACB9CA" FontSize="12"/>
+                                <TextBlock TextTrimming="CharacterEllipsis" Foreground="#ACB9CA" FontSize="12">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Text" Value="{Binding UpdatedLabel}"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=ListBox}}" Value="Newest">
+                                                    <Setter Property="Text" Value="{Binding CreatedLabel}"/>
+                                                </DataTrigger>
+                                                <Trigger Property="Text" Value="">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                </Trigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </StackPanel>
+                        </DockPanel>
+                        <DataTemplate.Triggers>
+                            <DataTrigger Binding="{Binding Downloaded}" Value="True">
+                                <Setter TargetName="RepositoryIcon" Property="Background" Value="#1F3B32"/>
+                                <Setter TargetName="RepositoryIcon" Property="ToolTip" Value="Contains a downloaded variant"/>
+                                <Setter TargetName="RepositoryGlyph" Property="Stroke" Value="#A5E4C2"/>
+                            </DataTrigger>
+                        </DataTemplate.Triggers>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+            <ListBox x:Name="HubVariants" Grid.Row="1" Grid.Column="2" AutomationProperties.Name="GGUF files and sizes" SelectionChanged="Variants_OnSelectionChanged">
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <DockPanel ToolTip="{Binding SourcePath}">
+                            <Border x:Name="VariantIcon" DockPanel.Dock="Left" Width="28" Height="28" Background="#293A4E" CornerRadius="6"
+                                    Margin="0,0,8,0" VerticalAlignment="Center">
+                                <Path x:Name="VariantGlyph" Data="M 2,1 H 10 L 14,5 V 16 H 2 Z M 10,1 V 5 H 14 M 5,9 H 11 M 5,12 H 11"
+                                      Stroke="#A7D1FF" StrokeThickness="1.25" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <StackPanel>
+                                <DockPanel>
+                                    <Border DockPanel.Dock="Right" Style="{StaticResource FitBadge}" Margin="8,0,0,0">
+                                        <TextBlock FontSize="11" FontWeight="SemiBold">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Text" Value="Fit unknown"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Fit}" Value="Fits">
+                                                            <Setter Property="Text" Value="Likely fits"/>
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding Fit}" Value="Offload">
+                                                            <Setter Property="Text" Value="May fit with GPU"/>
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding Fit}" Value="Unlikely">
+                                                            <Setter Property="Text" Value="Unlikely to fit"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </Border>
+                                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                </DockPanel>
+                                <TextBlock Foreground="#ACB9CA" FontSize="12" TextTrimming="CharacterEllipsis"><Run Text="{Binding SizeLabel, Mode=OneWay}"/><Run Text="  &#xB7;  "/><Run Text="{Binding MemoryLabel, Mode=OneWay}"/></TextBlock>
+                            </StackPanel>
+                        </DockPanel>
+                        <DataTemplate.Triggers>
+                            <DataTrigger Binding="{Binding Downloaded}" Value="True">
+                                <Setter TargetName="VariantIcon" Property="Background" Value="#1F3B32"/>
+                                <Setter TargetName="VariantIcon" Property="ToolTip" Value="Downloaded"/>
+                                <Setter TargetName="VariantIcon" Property="AutomationProperties.Name" Value="Downloaded"/>
+                                <Setter TargetName="VariantGlyph" Property="Stroke" Value="#A5E4C2"/>
+                                <Setter TargetName="VariantGlyph" Property="StrokeThickness" Value="2"/>
+                                <Setter TargetName="VariantGlyph" Property="Data" Value="M 2,8 L 6,12 L 14,4"/>
+                            </DataTrigger>
+                        </DataTemplate.Triggers>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+            <TextBlock x:Name="HubRepoEmpty" Grid.Row="1" Foreground="#ACB9CA" TextWrapping="Wrap"
+                       Margin="20" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
+            <TextBlock x:Name="HubFileEmpty" Grid.Row="1" Grid.Column="2" Foreground="#ACB9CA" TextWrapping="Wrap"
+                       Margin="20" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
+            <Path x:Name="HubRepoShimmer" Grid.Row="1" Margin="14,15" VerticalAlignment="Top" Height="156" Stretch="Fill"
+                  Data="M0,0 H84 V14 H0 Z M0,22 H61 V30 H0 Z M0,53 H97 V67 H0 Z M0,75 H68 V83 H0 Z M0,106 H76 V120 H0 Z M0,128 H55 V136 H0 Z"
+                  IsHitTestVisible="False" Visibility="Collapsed"/>
+            <Path x:Name="HubFileShimmer" Grid.Row="1" Grid.Column="2" Margin="14,15" VerticalAlignment="Top" Height="156" Stretch="Fill"
+                  Data="M0,0 H84 V14 H0 Z M0,22 H61 V30 H0 Z M0,53 H97 V67 H0 Z M0,75 H68 V83 H0 Z M0,106 H76 V120 H0 Z M0,128 H55 V136 H0 Z"
+                  IsHitTestVisible="False" Visibility="Collapsed"/>
+        </Grid>
+        <StackPanel Grid.Row="4" Margin="0,12,0,12">
+            <TextBlock x:Name="HubStatus" Foreground="#ACB9CA" TextWrapping="Wrap"
+                       AutomationProperties.LiveSetting="Polite"/>
+            <ProgressBar x:Name="HubProgress" Foreground="#77B9FE" Visibility="Collapsed" Margin="0,8,0,0"
+                         AutomationProperties.Name="Model download progress"/>
+            <TextBlock x:Name="HubTransfer" Foreground="#ACB9CA" TextTrimming="CharacterEllipsis" Margin="0,5,0,0" Visibility="Collapsed"/>
+        </StackPanel>
+        <DockPanel Grid.Row="5">
+            <Button x:Name="HubClose" Content="Close" DockPanel.Dock="Right" Width="78" Height="36" Margin="8,0,0,0"
+                    FontSize="13" Background="#263446" Foreground="#ECF2FA" IsCancel="True" Click="Close_OnClick"/>
+            <Button x:Name="HubDownload" Content="Download GGUF" DockPanel.Dock="Right" Width="136" Height="36" Margin="8,0,0,0"
+                    FontSize="13" Background="#77B9FE" Foreground="#0D233A" IsEnabled="False" Click="Download_OnClick"/>
+            <Button x:Name="HubCancel" Content="Cancel download" DockPanel.Dock="Right" Width="122" Height="36"
+                    FontSize="13" Background="#263446" Foreground="#ECF2FA" Visibility="Collapsed" Click="Cancel_OnClick"/>
+            <TextBlock x:Name="HubStorage" VerticalAlignment="Center" TextWrapping="Wrap"
+                       Foreground="#ACB9CA" FontSize="12" Margin="0,0,12,0"/>
+        </DockPanel>
+    </Grid>
+    </DockPanel>
+</Window>

@@ -1,4 +1,4 @@
-name: Analyze
+name: Build and Test
 
 on:
   push:
@@ -6,20 +6,14 @@ on:
   pull_request:
 
 jobs:
-  test-and-analyze:
+  build-and-test:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build
+        run: dotnet build LocalModelChat.sln --configuration Release --nologo
       - name: Run tests
-        shell: pwsh
-        run: ./tests/Run-Tests.ps1
-      - name: Analyze PowerShell
-        shell: pwsh
-        run: |
-          if (-not (Get-Module -ListAvailable PSScriptAnalyzer)) {
-            Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
-            Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
-          }
-          $results = Invoke-ScriptAnalyzer -Path . -Recurse -Settings ./PSScriptAnalyzerSettings.psd1
-          $results | Format-Table -AutoSize | Out-String | Write-Host
-          if ($results) { exit 1 }
+        run: dotnet run --configuration Release --no-build --project tests/LocalModelChat.Tests/LocalModelChat.Tests.csproj
