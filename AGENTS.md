@@ -34,3 +34,4 @@ This repository is being ported to a modular C# WPF application targeting `net10
 
 - Build: `dotnet build LocalModelChat.sln`
 - Test: `dotnet run --project tests/LocalModelChat.Tests/LocalModelChat.Tests.csproj`
+- If a running `LocalModelChat.exe` blocks the build, terminate it (`Stop-Process -Name LocalModelChat -Force -ErrorAction SilentlyContinue`) and retry the build.

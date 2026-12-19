@@ -34,6 +34,7 @@ public static class MessageRenderer
     public static void TrimOuterMargins(FlowDocument doc)
     {
         if (doc.Blocks.Count == 0) return;
+        MarkdownParser.ConjoinToolCards(doc.Blocks);
         var first = doc.Blocks.FirstBlock;
         if (first is Paragraph or List or Table)
             first.Margin = new Thickness(first.Margin.Left, 0, first.Margin.Right, first.Margin.Bottom);

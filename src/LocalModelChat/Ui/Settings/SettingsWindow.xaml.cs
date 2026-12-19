@@ -23,7 +23,7 @@ namespace LocalModelChat.Ui.Settings;
 public partial class SettingsWindow : Window
 {
     private static readonly string[] Sources = ["Auto", "Managed", "Custom"];
-    private static readonly string[] Packages = ["cpu", "vulkan"];
+    private static readonly string[] Packages = ["cpu", "vulkan", "cuda", "turboquant-vulkan", "turboquant-cpu"];
     private static readonly string[] AutoStarts = ["Ask", "Always", "Never"];
 
     private readonly LauncherWindow _launcher;
@@ -69,7 +69,7 @@ public partial class SettingsWindow : Window
         RuntimeDevice.ItemsSource = new[] { "Auto", "CPU only" };
         RuntimeDevice.SelectedItem = _orig.RuntimeDevice;
         if (RuntimeDevice.SelectedIndex < 0) RuntimeDevice.SelectedIndex = 0;
-        RuntimePackage.ItemsSource = new[] { "CPU", "Vulkan GPU" };
+        RuntimePackage.ItemsSource = new[] { "CPU", "Vulkan GPU", "NVIDIA CUDA GPU", "TurboQuant Vulkan GPU", "TurboQuant CPU" };
         RuntimePackage.SelectedIndex = Math.Max(0, Array.IndexOf(Packages, _orig.RuntimePackage));
 
         var brand = RuntimeResolver.GetSelectedBrand(_orig, _launcher.SelectedModel);

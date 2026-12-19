@@ -28,17 +28,6 @@ public partial class App : Application
         }
 
         base.OnStartup(e);
-        AppPaths.MigrateLegacyData();
-        Icons.EnsureLoaded();
-        Icons.AddToResources(Resources);
-
-        var (cfg, issue) = SettingsStore.Load();
-        Settings = cfg;
-        SettingsIssue = issue;
-        ModelRoot = AppPaths.ResolveModelRoot(cfg);
-        TunedModelPath = AppPaths.ResolveTunedModelPath(cfg, ModelRoot);
-        SmoothScroll.IsEnabled = () => Settings.SmoothScroll;
-        SmoothScroll.RegisterGlobal();
 
         _mutex = new Mutex(false, @"Local\LocalModelChat");
         try { _ownsMutex = _mutex.WaitOne(0); }
@@ -50,6 +39,20 @@ public partial class App : Application
             Shutdown(0);
             return;
         }
+
+        if (!File.Exists(AppPaths.SettingsPath))
+            AppPaths.MigrateLegacyData();
+
+        Icons.EnsureLoaded();
+        Icons.AddToResources(Resources);
+
+        var (cfg, issue) = SettingsStore.Load();
+        Settings = cfg;
+        SettingsIssue = issue;
+        ModelRoot = AppPaths.ResolveModelRoot(cfg);
+        TunedModelPath = AppPaths.ResolveTunedModelPath(cfg, ModelRoot);
+        SmoothScroll.IsEnabled = () => Settings.SmoothScroll;
+        SmoothScroll.RegisterGlobal();
 
         var win = new LauncherWindow();
         MainWindow = win;

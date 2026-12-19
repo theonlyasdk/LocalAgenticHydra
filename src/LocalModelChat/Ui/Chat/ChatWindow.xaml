@@ -13,6 +13,84 @@
         <DataTemplate x:Key="ChatExternalModelItem">
             <TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis" ToolTip="{Binding}"/>
         </DataTemplate>
+        <Style x:Key="CompactModelDropdown" TargetType="ComboBox">
+            <Setter Property="Height" Value="24"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Foreground" Value="#B9C9DC"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="ItemContainerStyle" Value="{DynamicResource DarkDropdownItem}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBox">
+                        <Grid>
+                            <ToggleButton Focusable="False" ClickMode="Press"
+                                          IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+                                <ToggleButton.Template>
+                                    <ControlTemplate TargetType="ToggleButton">
+                                        <Border x:Name="BtnSurface" Background="Transparent" BorderBrush="Transparent"
+                                                BorderThickness="1" CornerRadius="5"/>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="BtnSurface" Property="Background" Value="#202B39"/>
+                                            </Trigger>
+                                            <Trigger Property="IsChecked" Value="True">
+                                                <Setter TargetName="BtnSurface" Property="Background" Value="#202B39"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </ToggleButton.Template>
+                            </ToggleButton>
+                            <ContentPresenter Margin="6,0,20,0" VerticalAlignment="Center" IsHitTestVisible="False"
+                                              Content="{TemplateBinding SelectionBoxItem}"
+                                              ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"/>
+                            <TextBlock x:Name="DropdownPlaceholder" Margin="6,0,20,0" VerticalAlignment="Center" IsHitTestVisible="False"
+                                       Text="{Binding Path=(helpers:UiProps.Placeholder), RelativeSource={RelativeSource TemplatedParent}}"
+                                       Foreground="#8EA0B5" TextTrimming="CharacterEllipsis" Visibility="Collapsed"/>
+                            <Path x:Name="DropdownArrow" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,2,6,0"
+                                  Data="M0,3.5 L3.5,0 L7,3.5" Stroke="#9EB0C4" StrokeThickness="1.35"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" IsHitTestVisible="False"/>
+                            <Border x:Name="FocusRing" BorderBrush="#77B9FE" BorderThickness="1"
+                                    CornerRadius="5" IsHitTestVisible="False" Visibility="Collapsed"/>
+                            <Popup x:Name="PART_Popup" Placement="Top" AllowsTransparency="True"
+                                   IsOpen="{TemplateBinding IsDropDownOpen}" VerticalOffset="-5">
+                                <Border x:Name="DropdownSurface" Background="#202A36" BorderBrush="#3B4C60" BorderThickness="1" CornerRadius="6"
+                                        MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}"
+                                        Width="260" MaxWidth="340" MaxHeight="{TemplateBinding MaxDropDownHeight}" Padding="4">
+                                    <DockPanel>
+                                        <TextBox x:Name="ModelSearchBox" DockPanel.Dock="Top" Height="26" FontSize="12"
+                                                 Padding="6,0" Margin="0,0,0,4" Background="#161E28" BorderBrush="#314154"
+                                                 Tag="Search models..." AutomationProperties.Name="Search models"/>
+                                        <Grid>
+                                            <ScrollViewer VerticalScrollBarVisibility="Auto" CanContentScroll="False">
+                                                <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/>
+                                            </ScrollViewer>
+                                            <TextBlock x:Name="DropdownEmpty"
+                                                       Text="{Binding Path=(helpers:UiProps.EmptyText), RelativeSource={RelativeSource TemplatedParent}}"
+                                                       Foreground="#8EA0B5" FontSize="12" TextWrapping="Wrap" Margin="8,8"
+                                                       IsHitTestVisible="False" Visibility="Collapsed"/>
+                                        </Grid>
+                                    </DockPanel>
+                                </Border>
+                            </Popup>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="SelectedItem" Value="{x:Null}">
+                                <Setter TargetName="DropdownPlaceholder" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                            <Trigger Property="HasItems" Value="False">
+                                <Setter TargetName="DropdownEmpty" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                <Setter TargetName="FocusRing" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.5"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style x:Key="ChatIconButton" TargetType="Button">
             <Setter Property="Width" Value="24"/>
             <Setter Property="Height" Value="24"/>
@@ -56,21 +134,13 @@
                         AutomationProperties.Name="New chat" Background="#293D54" Foreground="#ECF2FA" Click="NewChat_OnClick">
                     <StackPanel Orientation="Horizontal">
                         <Path Data="{DynamicResource Icon-message-square-plus}" Width="15" Height="15" Stretch="Uniform"
-                              Stroke="#BCD2EC" StrokeThickness="1.4" StrokeLineJoin="Round" Margin="0,0,7,0" VerticalAlignment="Center"/>
+                              Stroke="#BCD2EC" StrokeThickness="1.4" StrokeLineJoin="Round" Margin="0,1,7,0" VerticalAlignment="Center"/>
                         <TextBlock Text="New chat"/>
                     </StackPanel>
                 </Button>
-                <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
-                    <Label Content="_Model" Target="{Binding ElementName=ChatModelPicker}" Padding="4,0,0,5"
-                           Foreground="#ACB9CA" FontSize="12"/>
-                    <ComboBox x:Name="ChatModelPicker" Style="{DynamicResource DarkDropdown}" Height="36" Tag="OpenUp" MaxDropDownHeight="260"
-                              helpers:UiProps.Placeholder="No model available"
-                              helpers:UiProps.EmptyText="Add a model in the main window or Settings."
-                              IsSynchronizedWithCurrentItem="False" AutomationProperties.Name="Chat model"
-                              SelectionChanged="ChatModelPicker_OnSelectionChanged"/>
-                </StackPanel>
                 <Grid>
                     <ListBox x:Name="ChatList" Background="#1B2430" Foreground="#ECF2FA" BorderThickness="0"
+                             SelectionMode="Extended"
                              ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Conversations"
                              SelectionChanged="ChatList_OnSelectionChanged">
                     <ListBox.Template>
@@ -96,19 +166,26 @@
                                                         <Path Data="{DynamicResource Icon-pencil}" Width="13" Height="13" Stretch="Uniform"
                                                               Stroke="#BCD2EC" StrokeThickness="1.3" StrokeLineJoin="Round"/>
                                                     </Button>
-                                                    <Button Style="{StaticResource ChatIconButton}" Tag="delete" ToolTip="Delete chat"
+                                                    <Button Style="{StaticResource ChatIconButton}" Tag="delete" ToolTip="Delete chat (Shift+click to skip confirmation)"
                                                             AutomationProperties.Name="Delete chat">
                                                         <Path Data="{DynamicResource Icon-trash-2}" Width="13" Height="13" Stretch="Uniform"
                                                               Stroke="#F2B0BE" StrokeThickness="1.3" StrokeLineJoin="Round"/>
                                                     </Button>
                                                 </StackPanel>
-                                                <Path DockPanel.Dock="Left" Data="{DynamicResource Icon-message-square}" Width="13" Height="13"
-                                                      Stretch="Uniform" Stroke="#A9C8E9" StrokeThickness="1.25" StrokeLineJoin="Round"
-                                                      Margin="0,0,7,0" VerticalAlignment="Center"/>
+                                                <Grid DockPanel.Dock="Left" Width="13" Height="13" Margin="0,0,7,0" VerticalAlignment="Center">
+                                                    <Path x:Name="BubbleIcon" Data="{DynamicResource Icon-message-square}" Width="13" Height="13"
+                                                          Stretch="Uniform" Stroke="#A9C8E9" StrokeThickness="1.25" StrokeLineJoin="Round"
+                                                          Margin="0,1,0,0"/>
+                                                    <controls:ClassicSpinner x:Name="LoadingSpinner" Visibility="Collapsed"/>
+                                                </Grid>
                                                 <ContentPresenter VerticalAlignment="Center"/>
                                             </DockPanel>
                                         </Border>
                                         <ControlTemplate.Triggers>
+                                            <DataTrigger Binding="{Binding IsGenerating}" Value="True">
+                                                <Setter TargetName="BubbleIcon" Property="Visibility" Value="Collapsed"/>
+                                                <Setter TargetName="LoadingSpinner" Property="Visibility" Value="Visible"/>
+                                            </DataTrigger>
                                             <Trigger Property="IsMouseOver" Value="True">
                                                 <Setter TargetName="ConversationRow" Property="Background" Value="#263446"/>
                                                 <Setter TargetName="RowActions" Property="Visibility" Value="Visible"/>
@@ -181,9 +258,9 @@
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
                         <Button x:Name="ChatContextButton" Style="{StaticResource ChatIconButton}" Width="34" Height="34" Margin="0,0,4,0"
                                 AutomationProperties.Name="Context usage" ToolTip="Context usage" Click="ContextButton_OnClick">
-                            <Grid Width="19" Height="19">
-                                <Ellipse Stroke="#304156" StrokeThickness="2.2"/>
-                                <Path x:Name="ChatContextArc" Stroke="#6EB5FF" StrokeThickness="2.2"
+                            <Grid Width="17" Height="17">
+                                <Ellipse Stroke="#304156" StrokeThickness="2"/>
+                                <Path x:Name="ChatContextArc" Stroke="#6EB5FF" StrokeThickness="2"
                                       StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                             </Grid>
                         </Button>
@@ -234,18 +311,35 @@
                                         <TextBlock Grid.Row="3" Grid.Column="1" Text="Remaining" Foreground="#C4D1E0" FontSize="12"/>
                                         <TextBlock x:Name="ChatContextFreeText" Grid.Row="3" Grid.Column="2" Text="—" Foreground="#ECF2FA" FontSize="12"/>
                                     </Grid>
+                                    <Border x:Name="ChatContextOverheadDivider" Height="1" Background="#2B394B" Margin="0,9,0,8"/>
+                                    <Grid x:Name="ChatContextOverheadGrid">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                        </Grid.RowDefinitions>
+                                        <TextBlock Grid.Row="0" Grid.Column="0" Text="System prompt" Foreground="#8EA0B5" FontSize="11.5" Margin="0,0,0,4"/>
+                                        <TextBlock x:Name="ChatContextSystemText" Grid.Row="0" Grid.Column="1" Text="—" Foreground="#C4D1E0" FontSize="11.5" Margin="0,0,0,4"/>
+                                        <TextBlock Grid.Row="1" Grid.Column="0" Text="Tool definitions" Foreground="#8EA0B5" FontSize="11.5"/>
+                                        <TextBlock x:Name="ChatContextToolsText" Grid.Row="1" Grid.Column="1" Text="—" Foreground="#C4D1E0" FontSize="11.5"/>
+                                    </Grid>
+                                    <TextBlock x:Name="ChatContextOverheadNote" Text="Input includes system &amp; tool prompts (est.)."
+                                               Foreground="#74889E" FontSize="10.5" Margin="0,6,0,0" TextWrapping="Wrap"/>
                                 </StackPanel>
                             </Border>
                         </Popup>
                         <Button x:Name="ChatInfoButton" Style="{StaticResource ChatIconButton}" Width="34" Height="34"
                                 AutomationProperties.Name="Chat information" ToolTip="Chat information" Click="InfoButton_OnClick">
-                            <Path Data="{DynamicResource Icon-panel-right}" Width="17" Height="17" Stroke="#BCD2EC" StrokeThickness="1.4"
+                            <Path Data="{DynamicResource Icon-panel-right}" Width="16" Height="16" Stroke="#BCD2EC" StrokeThickness="1.4"
                                   Stretch="Uniform" StrokeLineJoin="Round"/>
                         </Button>
                         <Button x:Name="ChatExport" Style="{StaticResource ChatIconButton}" Width="34" Height="34" Margin="4,0,0,0"
                                 AutomationProperties.Name="Export conversation" ToolTip="Export conversation" Click="Export_OnClick">
-                            <Path Data="{DynamicResource Icon-download}" Width="17" Height="17" Stroke="#BCD2EC" StrokeThickness="1.4"
-                                  Stretch="Uniform" StrokeLineJoin="Round"/>
+                            <Path Data="{DynamicResource Icon-download}" Width="16" Height="16" Stroke="#BCD2EC" StrokeThickness="1.4"
+                                  Stretch="Uniform" StrokeLineJoin="Round" Margin="0,-0.5,0,0.5"/>
                         </Button>
                     </StackPanel>
                     <StackPanel>
@@ -482,16 +576,97 @@
                             </Button.Template>
                         </Button>
                     </Grid>
-                    <DockPanel Margin="0,6,0,0">
-                        <TextBlock x:Name="ChatShortcut" DockPanel.Dock="Right" Foreground="#ACB9CA" FontSize="11" Margin="8,0,0,0"/>
-                        <TextBlock x:Name="ChatFeedback" TextWrapping="Wrap" Foreground="#ACB9CA" FontSize="12" AutomationProperties.LiveSetting="Polite"/>
+                    <DockPanel Margin="52,5,0,0">
+                        <ComboBox x:Name="ChatModelPicker" DockPanel.Dock="Left" Style="{StaticResource CompactModelDropdown}"
+                                  MaxWidth="210" MaxDropDownHeight="280" Margin="0,0,6,0" VerticalAlignment="Center"
+                                  IsTextSearchEnabled="False"
+                                  helpers:UiProps.Placeholder="No model"
+                                  helpers:UiProps.EmptyText="No matching models."
+                                  IsSynchronizedWithCurrentItem="False" AutomationProperties.Name="Chat model"
+                                  DropDownOpened="ChatModelPicker_OnDropDownOpened"
+                                  DropDownClosed="ChatModelPicker_OnDropDownClosed"
+                                  SelectionChanged="ChatModelPicker_OnSelectionChanged"/>
+                        <ComboBox x:Name="ChatThinkingPicker" DockPanel.Dock="Left" Height="24" FontSize="11.5"
+                                  Foreground="#9EB9D8" Cursor="Hand" Margin="0,0,10,0" VerticalAlignment="Center"
+                                  Visibility="Collapsed" ToolTip="Thinking effort" AutomationProperties.Name="Thinking effort"
+                                  SelectionChanged="ChatThinkingPicker_OnSelectionChanged">
+                            <ComboBox.ItemContainerStyle>
+                                <Style TargetType="ComboBoxItem" BasedOn="{StaticResource DarkDropdownItem}"/>
+                            </ComboBox.ItemContainerStyle>
+                            <ComboBox.Template>
+                                <ControlTemplate TargetType="ComboBox">
+                                    <Grid>
+                                        <ToggleButton Focusable="False" ClickMode="Press"
+                                                      IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+                                            <ToggleButton.Template>
+                                                <ControlTemplate TargetType="ToggleButton">
+                                                    <Border x:Name="Surf" Background="Transparent" CornerRadius="5"/>
+                                                    <ControlTemplate.Triggers>
+                                                        <Trigger Property="IsMouseOver" Value="True">
+                                                            <Setter TargetName="Surf" Property="Background" Value="#202B39"/>
+                                                        </Trigger>
+                                                        <Trigger Property="IsChecked" Value="True">
+                                                            <Setter TargetName="Surf" Property="Background" Value="#202B39"/>
+                                                        </Trigger>
+                                                    </ControlTemplate.Triggers>
+                                                </ControlTemplate>
+                                            </ToggleButton.Template>
+                                        </ToggleButton>
+                                        <ContentPresenter Margin="6,0,18,0" VerticalAlignment="Center" IsHitTestVisible="False"
+                                                          Content="{TemplateBinding SelectionBoxItem}"/>
+                                        <Path HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,2,5,0"
+                                              Data="M0,3.5 L3.5,0 L7,3.5" Stroke="#8EA0B5" StrokeThickness="1.3"
+                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" IsHitTestVisible="False"/>
+                                        <Popup x:Name="PART_Popup" Placement="Top" AllowsTransparency="True"
+                                               IsOpen="{TemplateBinding IsDropDownOpen}" VerticalOffset="-5" Focusable="False">
+                                            <Border Background="#202A36" BorderBrush="#3B4C60" BorderThickness="1" CornerRadius="6"
+                                                    MinWidth="92" Padding="3">
+                                                <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/>
+                                            </Border>
+                                        </Popup>
+                                    </Grid>
+                                </ControlTemplate>
+                            </ComboBox.Template>
+                        </ComboBox>
+                        <Grid HorizontalAlignment="Right" VerticalAlignment="Center" Margin="8,0,0,0">
+                            <TextBlock x:Name="ChatShortcut" Foreground="#ACB9CA" FontSize="11"
+                                       HorizontalAlignment="Right" VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Text, ElementName=ChatFeedback}" Value="">
+                                                <Setter Property="Visibility" Value="Visible"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                            <TextBlock x:Name="ChatFeedback" Foreground="#ACB9CA" FontSize="11"
+                                       HorizontalAlignment="Right" VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis"
+                                       ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
+                                       AutomationProperties.LiveSetting="Polite">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                        <Style.Triggers>
+                                            <Trigger Property="Text" Value="">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                            </Trigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </Grid>
                     </DockPanel>
                 </StackPanel>
             </Border>
             <Popup x:Name="ChatQuotePopup" Placement="AbsolutePoint" StaysOpen="True" AllowsTransparency="True" Focusable="False">
                 <Border Background="#1F2D3E" BorderBrush="#4B6787" BorderThickness="1" CornerRadius="7" Padding="2">
-                    <Button x:Name="ChatQuoteButton" Content="Quote" Focusable="False" Cursor="Hand" Height="26" MinHeight="0"
-                            Padding="10,0" FontSize="12" FontWeight="SemiBold" Background="Transparent" Foreground="#ECF2FA"
+                    <Button x:Name="ChatQuoteButton" Focusable="False" Cursor="Hand" Height="26" MinHeight="0"
+                            Padding="9,0" FontSize="12" FontWeight="SemiBold" Background="Transparent" Foreground="#ECF2FA"
                             Click="QuoteButton_OnClick">
                         <Button.Template>
                             <ControlTemplate TargetType="Button">
@@ -503,6 +678,11 @@
                                 </ControlTemplate.Triggers>
                             </ControlTemplate>
                         </Button.Template>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Path Data="{DynamicResource Icon-message-square}" Width="12" Height="12" Stretch="Uniform"
+                                  Stroke="#A9C8E9" StrokeThickness="1.6" StrokeLineJoin="Round" Margin="0,1,6,0"/>
+                            <TextBlock Text="Quote"/>
+                        </StackPanel>
                     </Button>
                 </Border>
             </Popup>

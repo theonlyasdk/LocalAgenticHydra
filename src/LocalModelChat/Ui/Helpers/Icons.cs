@@ -1,5 +1,6 @@
 // Loads Lucide SVG icons into frozen WPF Geometry objects and creates flat Path icons.
 using System.Globalization;
+using System.Reflection;
 using System.Windows;
 using System.Windows.Media;
 using System.Xml;
@@ -9,6 +10,7 @@ namespace LocalModelChat.Ui.Helpers;
 
 public static class Icons
 {
+    private const string Prefix = "LocalModelChat.Icons.";
     private static readonly Dictionary<string, Geometry> Cache = new(StringComparer.OrdinalIgnoreCase);
     private static bool _loaded;
 
@@ -21,13 +23,15 @@ public static class Icons
     {
         if (_loaded) return;
         _loaded = true;
-        var dir = Path.Combine(AppContext.BaseDirectory, "assets", "lucide");
-        if (!Directory.Exists(dir)) return;
-
-        foreach (var file in Directory.EnumerateFiles(dir, "*.svg"))
+        var asm = typeof(Icons).Assembly;
+        foreach (var resName in asm.GetManifestResourceNames())
         {
+            if (!resName.StartsWith(Prefix, StringComparison.Ordinal) || !resName.EndsWith(".svg", StringComparison.OrdinalIgnoreCase))
+                continue;
+            using var stream = asm.GetManifestResourceStream(resName);
+            if (stream == null) continue;
             var doc = new XmlDocument();
-            doc.Load(file);
+            doc.Load(stream);
             if (doc.DocumentElement == null) continue;
             var group = new GeometryGroup();
             foreach (XmlNode node in doc.DocumentElement.ChildNodes)
@@ -51,7 +55,8 @@ public static class Icons
                 if (part != null) group.Children.Add(part);
             }
             group.Freeze();
-            Cache[Path.GetFileNameWithoutExtension(file)] = group;
+            var name = resName[Prefix.Length..^4];
+            Cache[name] = group;
         }
     }
 

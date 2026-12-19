@@ -1,5 +1,6 @@
 // Markdown block/inline parser with cached frozen WPF brushes and safe streaming commit offsets.
 using System.Diagnostics;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
@@ -36,6 +37,7 @@ public static class MarkdownParser
     private static readonly Regex InlineMarkerRx = new(@"(\*\*|__|~~|`|\*)", RegexOptions.Compiled);
 
     private static readonly double[] HeadingSizes = [20, 18, 16, 15, 14, 13];
+    public static bool AnimateToolCards { get; set; }
 
     private static readonly RoutedEventHandler LinkHandler = (s, _) =>
     {
@@ -135,6 +137,12 @@ public static class MarkdownParser
                 i++;
                 var code = new List<string>();
                 while (i < lines.Length && !FenceEndRx.IsMatch(lines[i])) code.Add(lines[i++]);
+                if (string.Equals(lang, "tool", StringComparison.OrdinalIgnoreCase))
+                {
+                    blocks.Add(BuildToolCard(string.Join("\n", code)));
+                    i++;
+                    continue;
+                }
                 var tb = new TextBlock { FontFamily = MonoFont, FontSize = 13, TextWrapping = TextWrapping.Wrap };
                 SyntaxHighlighter.AddHighlightedRuns(tb.Inlines, string.Join("\n", code), lang);
                 var box = new Border
@@ -251,7 +259,49 @@ public static class MarkdownParser
             i++;
         }
         FlushPara();
+        ConjoinToolCards(blocks);
         return blocks;
+    }
+
+    public static void ConjoinToolCards(IEnumerable<Block> blocks)
+    {
+        var list = blocks as IList<Block> ?? blocks.ToList();
+        var i = 0;
+        while (i < list.Count)
+        {
+            if (list[i] is not BlockUIContainer { Child: Border { Tag: "tool-card" } }) { i++; continue; }
+            var start = i;
+            while (i < list.Count && list[i] is BlockUIContainer { Child: Border { Tag: "tool-card" } }) i++;
+            var count = i - start;
+            for (var k = 0; k < count; k++)
+            {
+                var box = (Border)((BlockUIContainer)list[start + k]).Child;
+                if (count == 1)
+                {
+                    box.CornerRadius = new CornerRadius(7);
+                    box.BorderThickness = new Thickness(1);
+                    box.Margin = new Thickness(0, 2, 0, 6);
+                }
+                else if (k == 0)
+                {
+                    box.CornerRadius = new CornerRadius(7, 7, 0, 0);
+                    box.BorderThickness = new Thickness(1, 1, 1, 1);
+                    box.Margin = new Thickness(0, 2, 0, 0);
+                }
+                else if (k == count - 1)
+                {
+                    box.CornerRadius = new CornerRadius(0, 0, 7, 7);
+                    box.BorderThickness = new Thickness(1, 0, 1, 1);
+                    box.Margin = new Thickness(0, 0, 0, 6);
+                }
+                else
+                {
+                    box.CornerRadius = new CornerRadius(0);
+                    box.BorderThickness = new Thickness(1, 0, 1, 1);
+                    box.Margin = new Thickness(0);
+                }
+            }
+        }
     }
 
     public static void AddInlines(InlineCollection inlines, string text)
@@ -296,6 +346,160 @@ public static class MarkdownParser
             pos = m.Index + m.Length;
         }
         if (pos < text.Length) inlines.Add(new Run(text[pos..]));
+    }
+
+    private static BlockUIContainer BuildToolCard(string json)
+    {
+        string name = "tool", arg = "", status = "ok", detail = "";
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var r = doc.RootElement;
+            if (r.TryGetProperty("name", out var n)) name = n.GetString() ?? "tool";
+            if (r.TryGetProperty("arg", out var a)) arg = a.GetString() ?? "";
+            if (r.TryGetProperty("status", out var s)) status = s.GetString() ?? "ok";
+            if (r.TryGetProperty("detail", out var d)) detail = d.GetString() ?? "";
+        }
+        catch { /* Show fallback raw label while streaming. */ }
+
+        var (label, accent, iconName) = name switch
+        {
+            "web_search" => ("Web search", "#77B9FE", "file-search"),
+            "fetch_url" => ("Fetch URL", "#77B9FE", "link"),
+            "read_file" => ("Read file", "#9BE7B5", "file-text"),
+            "create_file" => ("Create file", "#9BE7B5", "file-text"),
+            "edit_file" => ("Edit file", "#F3C37A", "pencil"),
+            "delete_file" => ("Delete file", "#F59A9A", "trash-2"),
+            "list_files" => ("List files", "#B9C7D8", "folder-open"),
+            _ => (name, "#9FB2C9", "file-text")
+        };
+
+        // For web_search, show the result count on the top row and the query underneath.
+        var topSub = name == "web_search" ? detail : arg;
+        var bottomSub = name == "web_search" ? arg : detail;
+
+        var isErr = string.Equals(status, "error", StringComparison.OrdinalIgnoreCase);
+        var isRunning = string.Equals(status, "running", StringComparison.OrdinalIgnoreCase);
+        var dotColor = isErr ? "#F59A9A" : isRunning ? "#77B9FE" : "#9BE7B5";
+
+        var row = new DockPanel { LastChildFill = true };
+        var shouldAnimate = AnimateToolCards;
+        var statusGlyph = new System.Windows.Shapes.Path
+        {
+            Data = Geometry.Parse(isErr ? "M 18 6 L 6 18 M 6 6 L 18 18" : "M 20 6 L 9 17 L 4 12"),
+            Stroke = GetBrush(dotColor),
+            StrokeThickness = 2.2,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            Width = 12,
+            Height = 12,
+            Stretch = Stretch.Uniform,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(8, 0, 0, 0)
+        };
+        if (isRunning)
+        {
+            var pulseDot = new System.Windows.Shapes.Ellipse
+            {
+                Width = 8,
+                Height = 8,
+                Fill = GetBrush(dotColor),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(8, 0, 0, 0),
+                RenderTransformOrigin = new Point(0.5, 0.5)
+            };
+            var pulse = new System.Windows.Media.Animation.DoubleAnimation(1.0, 0.3, new Duration(TimeSpan.FromMilliseconds(700)))
+            {
+                AutoReverse = true,
+                RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever
+            };
+            pulseDot.BeginAnimation(UIElement.OpacityProperty, pulse);
+            row.Children.Add(pulseDot);
+            DockPanel.SetDock(pulseDot, Dock.Right);
+        }
+        else
+        {
+            row.Children.Add(statusGlyph);
+            DockPanel.SetDock(statusGlyph, Dock.Right);
+        }
+
+        var icon = LocalModelChat.Ui.Helpers.Icons.Create(iconName, 13, accent);
+        icon.Margin = new Thickness(0, 0, 8, 0);
+        icon.VerticalAlignment = VerticalAlignment.Center;
+        row.Children.Add(icon);
+        DockPanel.SetDock(icon, Dock.Left);
+
+        var textStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        textStack.Children.Add(new TextBlock
+        {
+            Text = label,
+            FontSize = 12.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = GetBrush("#ECF2FA")
+        });
+        if (!string.IsNullOrWhiteSpace(topSub))
+        {
+            textStack.Children.Add(new TextBlock
+            {
+                Text = topSub,
+                FontFamily = name == "web_search" ? DefaultUiFont : MonoFont,
+                FontSize = 12,
+                Foreground = GetBrush("#9FB2C9"),
+                Margin = new Thickness(8, 0, 0, 0),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxWidth = 340
+            });
+        }
+        row.Children.Add(textStack);
+
+        var body = new StackPanel();
+        body.Children.Add(row);
+        if (!string.IsNullOrWhiteSpace(bottomSub))
+        {
+            body.Children.Add(new TextBlock
+            {
+                Text = bottomSub,
+                FontFamily = name == "web_search" ? MonoFont : DefaultUiFont,
+                FontSize = 11.5,
+                Foreground = GetBrush(isErr ? "#F59A9A" : "#7F95AE"),
+                Margin = new Thickness(21, 3, 0, 0),
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+        }
+
+        var cardSlide = shouldAnimate ? new TranslateTransform(0, 4) : null;
+        var borderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#2A3747"));
+        var box = new Border
+        {
+            Tag = "tool-card",
+            CornerRadius = new CornerRadius(7),
+            Margin = new Thickness(0, 2, 0, 6),
+            Padding = new Thickness(10, 6, 10, 6),
+            Background = GetBrush("#141B23"),
+            BorderBrush = borderBrush,
+            BorderThickness = new Thickness(1),
+            ClipToBounds = true,
+            Opacity = shouldAnimate ? 0 : 1,
+            RenderTransform = cardSlide,
+            Child = body
+        };
+
+        if (shouldAnimate)
+        {
+            box.Loaded += (_, _) =>
+            {
+                var ease = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
+                var dur = new Duration(TimeSpan.FromMilliseconds(180));
+                box.BeginAnimation(UIElement.OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, dur) { EasingFunction = ease });
+                cardSlide!.BeginAnimation(TranslateTransform.YProperty, new System.Windows.Media.Animation.DoubleAnimation(4, 0, dur) { EasingFunction = ease });
+            };
+        }
+        box.MouseEnter += (_, _) =>
+            borderBrush.BeginAnimation(SolidColorBrush.ColorProperty, new System.Windows.Media.Animation.ColorAnimation((Color)ColorConverter.ConvertFromString("#425B78"), new Duration(TimeSpan.FromMilliseconds(120))));
+        box.MouseLeave += (_, _) =>
+            borderBrush.BeginAnimation(SolidColorBrush.ColorProperty, new System.Windows.Media.Animation.ColorAnimation((Color)ColorConverter.ConvertFromString("#2A3747"), new Duration(TimeSpan.FromMilliseconds(160))));
+
+        return new BlockUIContainer(box) { Margin = new Thickness(0) };
     }
 
     private static string[] SplitTableRow(string line)

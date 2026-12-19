@@ -1,4 +1,5 @@
 // Chat conversation, turn, token usage, prompt, and inference target models.
+using System.ComponentModel;
 using System.Text.Json.Serialization;
 
 namespace LocalModelChat.Core;
@@ -25,13 +26,30 @@ public sealed class ChatTurn
     [JsonPropertyName("usage")] public TurnUsage Usage { get; set; }
     [JsonPropertyName("contextLimit")] public long? ContextLimit { get; set; }
     [JsonPropertyName("contextSource")] public string ContextSource { get; set; }
+    [JsonPropertyName("reasoning")] public string Reasoning { get; set; }
+    [JsonPropertyName("thoughtSeconds")] public double ThoughtSeconds { get; set; }
 }
 
-public sealed class Conversation
+public sealed class Conversation : INotifyPropertyChanged
 {
+    private bool _isGenerating;
+    public event PropertyChangedEventHandler PropertyChanged;
+
     public string Title { get; set; } = "New chat";
     public string TitleMode { get; set; } = "pending";
     public List<ChatTurn> Messages { get; set; } = new();
+
+    [JsonIgnore]
+    public bool IsGenerating
+    {
+        get => _isGenerating;
+        set
+        {
+            if (_isGenerating == value) return;
+            _isGenerating = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsGenerating)));
+        }
+    }
 }
 
 public sealed class PromptItem

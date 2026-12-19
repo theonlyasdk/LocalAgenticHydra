@@ -6,7 +6,7 @@ public sealed class AppSettings
     public string RuntimeSource { get; set; } = "Auto";
     public string RuntimePath { get; set; } = "";
     public string RuntimeDevice { get; set; } = "Auto";
-    public string RuntimePackage { get; set; } = "cpu";
+    public string RuntimePackage { get; set; } = "vulkan";
     public string ChatServer { get; set; } = "Local";
     public string ServerUrl { get; set; } = "";
     public string ServerModel { get; set; } = "";
@@ -20,7 +20,12 @@ public sealed class AppSettings
     public bool AutoTitles { get; set; } = true;
     public bool TokenFade { get; set; } = true;
     public bool SmoothScroll { get; set; } = true;
+    public bool EnableTools { get; set; } = true;
+    public bool AllowWebFetch { get; set; }
+    public string ToolsWorkspace { get; set; } = "";
     public string ChatAutoStart { get; set; } = "Ask";
+    public string OpenChatOnLaunch { get; set; } = "Ask";
+    public string ThinkingEffort { get; set; } = "Medium";
     public string SendShortcut { get; set; } = "Enter";
     public bool ThinkingRandom { get; set; } = true;
     public string ThinkingPattern { get; set; } = "tap";
@@ -49,7 +54,12 @@ public sealed class AppSettings
         AutoTitles = AutoTitles,
         TokenFade = TokenFade,
         SmoothScroll = SmoothScroll,
+        EnableTools = EnableTools,
+        AllowWebFetch = AllowWebFetch,
+        ToolsWorkspace = ToolsWorkspace,
         ChatAutoStart = ChatAutoStart,
+        OpenChatOnLaunch = OpenChatOnLaunch,
+        ThinkingEffort = ThinkingEffort,
         SendShortcut = SendShortcut,
         ThinkingRandom = ThinkingRandom,
         ThinkingPattern = ThinkingPattern,

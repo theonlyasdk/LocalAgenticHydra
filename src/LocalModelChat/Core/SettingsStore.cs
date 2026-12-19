@@ -67,7 +67,12 @@ public static class SettingsStore
         res.AutoTitles = Bool(nameof(AppSettings.AutoTitles), res.AutoTitles);
         res.TokenFade = Bool(nameof(AppSettings.TokenFade), res.TokenFade);
         res.SmoothScroll = Bool(nameof(AppSettings.SmoothScroll), res.SmoothScroll);
+        res.EnableTools = Bool(nameof(AppSettings.EnableTools), res.EnableTools);
+        res.AllowWebFetch = Bool(nameof(AppSettings.AllowWebFetch), res.AllowWebFetch);
+        res.ToolsWorkspace = Str(nameof(AppSettings.ToolsWorkspace), res.ToolsWorkspace);
         res.ChatAutoStart = Str(nameof(AppSettings.ChatAutoStart), res.ChatAutoStart);
+        res.OpenChatOnLaunch = Str(nameof(AppSettings.OpenChatOnLaunch), res.OpenChatOnLaunch);
+        res.ThinkingEffort = Str(nameof(AppSettings.ThinkingEffort), res.ThinkingEffort);
         res.SendShortcut = Str(nameof(AppSettings.SendShortcut), res.SendShortcut);
         res.ThinkingRandom = Bool(nameof(AppSettings.ThinkingRandom), res.ThinkingRandom);
         res.ThinkingPattern = Str(nameof(AppSettings.ThinkingPattern), res.ThinkingPattern);

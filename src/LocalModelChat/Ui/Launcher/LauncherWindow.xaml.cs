@@ -30,6 +30,7 @@ public partial class LauncherWindow : Window
     private double _frameHeight;
     private bool _lanAck;
     private bool _polling;
+    private bool _closing;
 
     public ServerManager Server => _srv;
     public SystemMetrics Metrics => _metrics;
@@ -57,17 +58,16 @@ public partial class LauncherWindow : Window
             new("Headroom", "VRAM headroom", 0, 8192, Headroom)
         ];
 
-        foreach (var t in new[] { "Model default", "f16", "q8_0", "q4_0" }) KvType.Items.Add(t);
+        foreach (var t in new[] { "Model default", "turbo4", "turbo3", "f16", "q8_0", "q4_0" }) KvType.Items.Add(t);
         KvType.SelectedIndex = 0;
         foreach (var f in _fields) Menus.AttachText(f.Box);
         Menus.AttachText(ServerDetails, true);
+        Menus.AttachCopy(Status);
         AttachContextMenus();
-        LoadModels();
         ApplyLaunchDefaults(false);
-        UpdateModelMemory();
-        UpdateLibrarySummary();
+        LibrarySummary.Text = "Loading models...";
+        ModelMemory.Text = "—";
         UpdateButtons();
-        if (SelectedModel != null) Status.Text = $"Ready to start {SelectedBrandNoun()}.";
 
         _telemetry = new LauncherTelemetry(this, _metrics);
         _timer.Tick += async (_, _) => await TickAsync();
@@ -83,14 +83,27 @@ public partial class LauncherWindow : Window
         {
             if (e.HeightChanged && IsLoaded && SizeToContent == SizeToContent.Manual) UpdateBounds(true);
         };
-        ContentRendered += (_, _) =>
+        ContentRendered += async (_, _) =>
         {
-            _metrics.Initialize();
-            if (string.IsNullOrEmpty(_metrics.NvidiaSmi)) _telemetry.MarkGpuUnavailable();
-            _cliPath = OpenCodeLauncher.FindCli();
+            await LoadModelsAsync();
             _timer.Start();
+            if (App.Settings.OpenChatOnLaunch == "Always")
+                OpenChat_OnClick(this, new RoutedEventArgs());
+            _ = Task.Run(() =>
+            {
+                _metrics.Initialize();
+                var cli = OpenCodeLauncher.FindCli();
+                var noRt = App.Settings.ChatServer == "Local" && RuntimeResolver.Resolve(App.Settings).Executable == null;
+                Dispatcher.BeginInvoke(() =>
+                {
+                    if (_closing) return;
+                    if (string.IsNullOrEmpty(_metrics.NvidiaSmi)) _telemetry.MarkGpuUnavailable();
+                    _cliPath = cli;
+                    if (noRt) PromptDownloadRuntime();
+                });
+            });
         };
-        Closing += (_, _) => { _timer.Stop(); _srv.Dispose(); _metrics.Dispose(); };
+        Closing += (_, _) => { _closing = true; _timer.Stop(); _srv.Dispose(); _metrics.Dispose(); };
     }
 
     public IEnumerable<ModelEntry> PickerModels => ModelPicker.Items.OfType<ModelEntry>();
@@ -166,8 +179,30 @@ public partial class LauncherWindow : Window
         Status.Text = $"Ready to start {SelectedBrandNoun()}.";
     }
 
+    public bool PromptDownloadRuntime()
+    {
+        var pkg = App.Settings.RuntimeSource == "Managed" && !string.IsNullOrWhiteSpace(App.Settings.RuntimePackage)
+            ? App.Settings.RuntimePackage
+            : RuntimeResolver.HasNvidiaGpu() ? "cuda" : "vulkan";
+        var msg = $"No llama.cpp inference runtime was found on this PC.\n\nWould you like to download the default Windows runtime ({pkg}) from the official ggml-org/llama.cpp GitHub releases?";
+        if (!AppDialog.Show(this, "No runtime available", msg, "Download", "Not now").Accepted)
+        {
+            Status.Text = "No inference runtime available. You can install one in Settings.";
+            return false;
+        }
+        var dlg = new RuntimeDownloadDialog(this, pkg);
+        if (dlg.ShowDialog() == true && dlg.Succeeded)
+        {
+            Status.Text = $"Installed llama.cpp {dlg.InstalledTag}. Ready to start {SelectedBrandNoun()}.";
+            return true;
+        }
+        return false;
+    }
+
     public void StartSelectedModel(bool openClient = false)
     {
+        if (RuntimeResolver.Resolve(App.Settings).Executable == null && !PromptDownloadRuntime())
+            return;
         if (openClient)
         {
             _cliPath ??= OpenCodeLauncher.FindCli();
@@ -265,6 +300,7 @@ public partial class LauncherWindow : Window
         Menus.Attach(LauncherContent,
         [
             new() { Label = "Open chat", Run = c => Menus.InvokeButton(c.Control, "OpenChat") },
+            new() { Label = "NVFP4 & NVIDIA Helper...", Run = _ => OpenNvfp4Helper() },
             new() { Label = "Open models folder", Run = c => Menus.InvokeButton(c.Control, "ModelsFolder") },
             new() { Label = "View server log", Enable = _ => LogButton.IsEnabled, Run = c => Menus.InvokeButton(c.Control, "LogButton") },
             new() { Label = "Copy local API URL", Enable = _ => _srv.Ready, Run = c => Menus.InvokeButton(c.Control, "CopyApiUrl") }
@@ -274,28 +310,42 @@ public partial class LauncherWindow : Window
             new() { Label = "Copy model name", Enable = _ => SelectedModel != null, Run = _ => Clipboard.SetText(SelectedModel.Name) },
             new() { Label = "Copy model path", Enable = _ => SelectedModel != null, Run = _ => Clipboard.SetText(SelectedModel.Path) },
             new() { Label = "Show model in Explorer", Enable = _ => SelectedModel != null, Run = _ => Menus.RevealInExplorer(SelectedModel.Path) },
+            new() { Label = "NVFP4 & NVIDIA Helper...", Run = _ => OpenNvfp4Helper(SelectedModel?.Path) },
             new() { Label = "Browse local files", Enable = _ => _srv.Server == null, Run = c => Menus.InvokeButton(c.Control, "BrowseButton") },
             new() { Label = "Download models", Enable = _ => _srv.Server == null, Run = c => Menus.InvokeButton(c.Control, "DownloadButton") }
         ]);
     }
 
-    private void LoadModels()
+    private async Task LoadModelsAsync()
     {
-        foreach (var e in ModelLibrary.Scan(App.ModelRoot, App.TunedModelPath)) ModelPicker.Items.Add(e);
+        var modelRoot = App.ModelRoot;
+        var tuned = App.TunedModelPath;
         var last = App.Settings.LastModelPath;
-        var match = string.IsNullOrEmpty(last) ? null : PickerModels.FirstOrDefault(m => string.Equals(m.Path, last, StringComparison.OrdinalIgnoreCase));
-        if (match == null && !string.IsNullOrEmpty(last) && File.Exists(last))
+        var (scanned, restored) = await Task.Run(() =>
         {
-            try
+            var list = ModelLibrary.Scan(modelRoot, tuned);
+            ModelEntry extra = null;
+            if (!string.IsNullOrEmpty(last) &&
+                !list.Any(m => string.Equals(m.Path, last, StringComparison.OrdinalIgnoreCase)) &&
+                File.Exists(last))
             {
-                match = ModelEntry.FromFile(GgufValidator.Confirm(last), App.ModelRoot, App.TunedModelPath);
-                ModelPicker.Items.Add(match);
+                try { extra = ModelEntry.FromFile(GgufValidator.Confirm(last), modelRoot, tuned); }
+                catch (Exception ex) { AppPaths.Log($"Could not restore last model: {ex.Message}", "Warning"); }
             }
-            catch (Exception ex) { AppPaths.Log($"Could not restore last model: {ex.Message}", "Warning"); }
-        }
+            return (list, extra);
+        });
+        if (_closing) return;
+        foreach (var e in scanned) ModelPicker.Items.Add(e);
+        if (restored != null) ModelPicker.Items.Add(restored);
+        var match = string.IsNullOrEmpty(last) ? null : PickerModels.FirstOrDefault(m => string.Equals(m.Path, last, StringComparison.OrdinalIgnoreCase));
         if (match != null) ModelPicker.SelectedItem = match;
         else if (ModelPicker.Items.Count > 0) ModelPicker.SelectedIndex = 0;
-        else Status.Text = "No models found. Use Browse to select a GGUF file.";
+        else Status.Text = "No models found. Use Browse or Download to add a GGUF file.";
+        UpdateModelMemory();
+        UpdateLibrarySummary();
+        UpdateButtons();
+        _chatWin?.RefreshModels();
+        if (SelectedModel != null && _srv.Server == null) Status.Text = $"Ready to start {SelectedBrandNoun()}.";
     }
 
     private Dictionary<string, object> ReadLaunchSettings()
@@ -473,8 +523,38 @@ public partial class LauncherWindow : Window
             return;
         }
         _chatWin = new ChatWindow(this);
-        _chatWin.Closed += (_, _) => _chatWin = null;
+        _chatWin.Closed += (_, _) =>
+        {
+            _chatWin = null;
+            if (_closing || App.Settings.OpenChatOnLaunch != "Ask") return;
+            var res = AppDialog.Show(
+                this,
+                "Always open Chat on launch?",
+                "Would you like Local Model Chat to open the Chat window automatically when the app starts?",
+                "Always open",
+                "Not now");
+            var next = App.Settings.Clone();
+            next.OpenChatOnLaunch = res.Accepted ? "Always" : "Never";
+            try { SettingsStore.Save(next); App.Settings = next; }
+            catch (Exception ex) { Status.Text = ex.Message; }
+        };
         _chatWin.Show();
+    }
+
+    private void Nvfp4_OnClick(object sender, RoutedEventArgs e) => OpenNvfp4Helper(SelectedModel?.Path);
+
+    private void OpenNvfp4Helper(string modelPath = null)
+    {
+        var dlg = new Nvfp4Dialog(
+            this,
+            modelPath ?? SelectedModel?.Path,
+            outPath =>
+            {
+                SelectOrAddModel(outPath);
+                Status.Text = $"Added {Path.GetFileName(outPath)}.";
+            },
+            query => new DownloaderWindow(this, this, query).ShowDialog());
+        dlg.ShowDialog();
     }
 
     private void Settings_OnClick(object sender, RoutedEventArgs e)

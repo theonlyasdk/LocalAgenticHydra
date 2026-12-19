@@ -3,6 +3,8 @@ using System.Text;
 
 namespace LocalModelChat.Gguf;
 
+public enum Nvfp4Status { NotNvfp4, Ready, MissingScales, Unknown }
+
 public sealed class GgufInfo
 {
     public int Version { get; init; }
@@ -24,7 +26,7 @@ public static class GgufReader
         [16] = "Q5_K_S", [17] = "Q5_K_M", [18] = "Q6_K", [19] = "IQ2_XXS", [20] = "IQ2_XS", [21] = "Q2_K_S",
         [22] = "IQ3_XS", [23] = "IQ3_XXS", [24] = "IQ1_S", [25] = "IQ4_NL", [26] = "IQ3_S", [27] = "IQ3_M",
         [28] = "IQ2_S", [29] = "IQ2_M", [30] = "IQ4_XS", [31] = "IQ1_M", [32] = "BF16", [33] = "Q4_0_4_4",
-        [34] = "Q4_0_4_8", [35] = "Q4_0_8_8", [36] = "TQ1_0", [37] = "TQ2_0", [38] = "MXFP4"
+        [34] = "Q4_0_4_8", [35] = "Q4_0_8_8", [36] = "TQ1_0", [37] = "TQ2_0", [38] = "MXFP4", [39] = "NVFP4"
     };
 
     private static readonly Dictionary<uint, int> FixedSizes = new()
@@ -87,6 +89,55 @@ public static class GgufReader
             BlockCount = meta.TryGetValue($"{arch}.block_count", out var bc) ? Convert.ToInt32(bc) : 0,
             Metadata = meta
         };
+    }
+
+    public static (Nvfp4Status Status, string Quant, string Arch) InspectNvfp4(string path)
+    {
+        try
+        {
+            using var fs = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var br = new BinaryReader(fs, Encoding.UTF8, true);
+            if (fs.Length < 24 || Encoding.ASCII.GetString(br.ReadBytes(4)) != "GGUF")
+                return (Nvfp4Status.Unknown, "", "");
+            var ver = (int)br.ReadUInt32();
+            if (ver < 2 || ver > 3) return (Nvfp4Status.Unknown, "", "");
+            var tensorCount = br.ReadUInt64();
+            var kvCount = br.ReadUInt64();
+            var arch = "llama";
+            var quant = "";
+            for (ulong i = 0; i < kvCount; i++)
+            {
+                var key = ReadString(br);
+                var type = br.ReadUInt32();
+                if (key == "general.architecture" && type == 8) arch = ReadString(br);
+                else if (key == "general.file_type" && type is 4 or 5 or 10 or 11)
+                {
+                    var val = Convert.ToInt32(ReadScalar(br, type));
+                    if (Quants.TryGetValue(val, out var q)) quant = q;
+                }
+                else SkipValue(br, type);
+            }
+
+            var isNvfp4 = string.Equals(quant, "NVFP4", StringComparison.OrdinalIgnoreCase) ||
+                          Path.GetFileName(path).Contains("nvfp4", StringComparison.OrdinalIgnoreCase);
+            if (!isNvfp4) return (Nvfp4Status.NotNvfp4, quant, arch);
+
+            var hasScale = false;
+            var scan = Math.Min(tensorCount, 20000UL);
+            for (ulong i = 0; i < scan; i++)
+            {
+                var name = ReadString(br);
+                if (name.EndsWith(".scale", StringComparison.OrdinalIgnoreCase)) { hasScale = true; break; }
+                var ndims = br.ReadUInt32();
+                EnsureBytes(br, (long)ndims * 8 + 12);
+                br.BaseStream.Seek((long)ndims * 8 + 12, SeekOrigin.Current);
+            }
+            return (hasScale ? Nvfp4Status.Ready : Nvfp4Status.MissingScales, quant, arch);
+        }
+        catch
+        {
+            return (Nvfp4Status.Unknown, "", "");
+        }
     }
 
     private static void EnsureBytes(BinaryReader br, long len)

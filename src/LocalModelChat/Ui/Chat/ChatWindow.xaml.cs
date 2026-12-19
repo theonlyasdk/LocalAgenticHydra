@@ -45,6 +45,9 @@ public partial class ChatWindow : Window
     private bool _closing;
     private string _pickerMode = "";
     private AppSettings _pickerSettings;
+    private TextBox _modelSearchBox;
+    private List<object> _pickerItems = [];
+    private bool _filteringModel;
 
     public Conversation CurrentConversation { get; private set; }
 
@@ -99,11 +102,14 @@ public partial class ChatWindow : Window
             ChatSend.Content = Icons.Create(busy || _pendingStart ? "square" : "arrow-up", 21, "#0D233A");
             AutomationProperties.SetName(ChatSend, mode);
         }
+        var starting = App.Settings.ChatServer == "Local" && _launcher.Server.Server != null && !_launcher.Server.Ready;
         ChatSend.IsEnabled = busy ? !_stream.Active!.Cts.IsCancellationRequested
-            : _pendingStart || ((target != null || App.Settings.ChatServer == "Local") && !string.IsNullOrWhiteSpace(ChatDraft.Text));
-        NewChat.IsEnabled = !(busy || _pendingStart);
-        ChatList.IsEnabled = !(busy || _pendingStart);
-        ChatDraft.IsReadOnly = busy || _pendingStart;
+            : !starting && (_pendingStart || ((target != null || App.Settings.ChatServer == "Local") && !string.IsNullOrWhiteSpace(ChatDraft.Text)));
+        NewChat.IsEnabled = true;
+        ChatList.IsEnabled = true;
+        ChatDraft.IsReadOnly = busy || _pendingStart || starting;
+        ChatDraft.IsEnabled = !starting;
+        if (starting && !busy && !_pendingStart) ChatFeedback.Text = "Model is starting...";
         ChatInfoButton.IsEnabled = CurrentConversation != null;
         ChatExport.IsEnabled = !busy && CurrentConversation?.Messages.Count > 0;
         UpdateModelPicker();
@@ -112,37 +118,68 @@ public partial class ChatWindow : Window
     private void AttachHandlers()
     {
         Menus.AttachText(ChatDraft);
+        Menus.AttachCopy(ChatFeedback);
+        ChatThinkingPicker.ItemsSource = new[] { "Off", "Low", "Medium", "High" };
+        ChatThinkingPicker.SelectedItem = App.Settings.ThinkingEffort is "Off" or "Low" or "Medium" or "High"
+            ? App.Settings.ThinkingEffort : "Medium";
         ChatMessages.AddHandler(ButtonBase.ClickEvent, new RoutedEventHandler((_, e) =>
         {
-            if (e.OriginalSource is not Button { Tag: MessageTag { Action: "copy" } tag }) return;
+            if (e.OriginalSource is not Button { Tag: MessageTag { Action: "copy" } tag } copyBtn) return;
             e.Handled = true;
             try
             {
                 Clipboard.SetText(GetTurnText(tag.Turn));
                 ChatFeedback.Text = "Message copied.";
+                ShowCopyCheck(copyBtn);
             }
             catch (Exception ex) { ChatFeedback.Text = ex.Message; }
         }));
 
         ChatList.AddHandler(ButtonBase.ClickEvent, new RoutedEventHandler((_, e) =>
         {
-            if (e.OriginalSource is not Button { Tag: string act, DataContext: Conversation conv } || _stream.IsBusy) return;
+            if (e.OriginalSource is not Button { Tag: string act, DataContext: Conversation conv }) return;
             if (act != "rename" && act != "delete") return;
             e.Handled = true;
             try
             {
-                if (act == "rename") RenameConversation(conv);
-                else DeleteConversation(conv);
+                if (act == "rename")
+                {
+                    if (!_stream.IsBusy) RenameConversation(conv);
+                }
+                else
+                {
+                    var skip = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+                    var targets = ChatList.SelectedItems.Count > 1 && ChatList.SelectedItems.Contains(conv)
+                        ? ChatList.SelectedItems.OfType<Conversation>().ToList()
+                        : [conv];
+                    DeleteConversations(targets, skip);
+                }
             }
             catch (Exception ex) { ChatFeedback.Text = ex.Message; }
         }));
 
+        ChatList.KeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Delete || ChatList.SelectedItems.Count == 0) return;
+            e.Handled = true;
+            var skip = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+            DeleteConversations(ChatList.SelectedItems.OfType<Conversation>().ToList(), skip);
+        };
+
         Menus.Attach(ChatList,
         [
-            new() { Label = "New chat", Enable = _ => !(_stream.IsBusy || _pendingStart), Run = c => Menus.InvokeButton(c.Control, "NewChat") },
+            new() { Label = "New chat", Enable = _ => true, Run = c => Menus.InvokeButton(c.Control, "NewChat") },
             new() { Label = "Copy title", Enable = c => c.Row is Conversation, Run = c => Clipboard.SetText(((Conversation)c.Row).Title) },
             new() { Label = "Rename chat", Enable = c => c.Row is Conversation && !_stream.IsBusy, Run = c => RenameConversation((Conversation)c.Row) },
-            new() { Label = "Delete chat", Enable = c => c.Row is Conversation && !_stream.IsBusy, Run = c => DeleteConversation((Conversation)c.Row) }
+            new() { Label = "Delete chat", Enable = c => c.Row is Conversation, Run = c =>
+            {
+                var conv = (Conversation)c.Row;
+                var skip = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+                var targets = ChatList.SelectedItems.Count > 1 && ChatList.SelectedItems.Contains(conv)
+                    ? ChatList.SelectedItems.OfType<Conversation>().ToList()
+                    : [conv];
+                DeleteConversations(targets, skip);
+            }}
         ], rows: true);
 
         Menus.Attach(this,
@@ -290,10 +327,30 @@ public partial class ChatWindow : Window
 
         try
         {
-            _stream.StartReply(target, CurrentConversation);
+            CurrentConversation.IsGenerating = true;
+            _stream.StartReply(target, CurrentConversation, (title, msg) =>
+            {
+                var isFetch = title.Contains("web fetch", StringComparison.OrdinalIgnoreCase);
+                if (isFetch && App.Settings.AllowWebFetch) return true;
+                return Dispatcher.Invoke(() =>
+                {
+                    var res = AppDialog.Show(this, title, msg, "Allow", "Deny", remember: isFetch);
+                    if (isFetch && res.Accepted && res.Remember)
+                    {
+                        var next = App.Settings.Clone();
+                        next.AllowWebFetch = true;
+                        try { SettingsStore.Save(next); App.Settings = next; } catch { }
+                    }
+                    return res.Accepted;
+                });
+            });
             _visualTimer.Start();
         }
-        catch (Exception ex) { ChatFeedback.Text = ex.Message; }
+        catch (Exception ex)
+        {
+            CurrentConversation.IsGenerating = false;
+            ChatFeedback.Text = ex.Message;
+        }
         UpdateControls();
     }
 
@@ -301,10 +358,72 @@ public partial class ChatWindow : Window
     {
         var job = _stream.Active;
         if (job == null) return;
+        var viewingJob = CurrentConversation == job.Conv;
         var done = job.Task.IsCompleted;
+
+        // Drain reasoning stream first so the thinking shimmer and timer start immediately.
+        var rAdded = false;
+        while (job.ReasoningQueue.TryDequeue(out var rChunk))
+        {
+            if (!job.IsThinking && !job.ThoughtDone)
+            {
+                job.IsThinking = true;
+                job.ThinkClock.Start();
+            }
+            job.Reasoning.Append(rChunk);
+            rAdded = true;
+        }
+        if (rAdded && job.Reply == null)
+        {
+            job.Turn = new ChatTurn
+            {
+                Role = "assistant",
+                Content = "",
+                CreatedAt = DateTimeOffset.Now.ToString("o"),
+                ModelShortName = ChatUsage.ShortModelName(job.Target),
+                ModelName = job.Target.Name,
+                Provider = job.Target.Provider,
+                RuntimeBrand = job.Target.IsLocal ? _launcher.Server.RuntimeBrand : ""
+            };
+            if (viewingJob)
+            {
+                _virt.AddTurn(job.Turn, true);
+                job.Reply = _pendingReply;
+                SetWaiting(false);
+                ChatFeedback.Text = "Thinking...";
+                UpdateThinkingVisibility();
+            }
+        }
+        if (viewingJob && job.Reply?.ThinkPanel != null && (job.IsThinking || job.ThoughtDone))
+        {
+            job.Reply.ThinkPanel.Visibility = Visibility.Visible;
+            if (job.IsThinking)
+            {
+                job.Reply.ThinkLabel.Text = $"Thinking... {job.ThinkClock.Elapsed.TotalSeconds:0.0}s";
+                if (job.Reply.ThinkLabel.Foreground is not LinearGradientBrush)
+                    job.Reply.ThinkLabel.Foreground = CreateThinkingShimmerBrush();
+            }
+            if (rAdded)
+            {
+                job.Reply.ThinkBody.Text = job.Reasoning.ToString();
+            }
+        }
+
         var delta = _stream.DrainVisibleDelta(done);
         if (delta.Length > 0)
         {
+            if (job.IsThinking)
+            {
+                job.IsThinking = false;
+                job.ThoughtDone = true;
+                job.ThinkClock.Stop();
+                if (viewingJob && job.Reply?.ThinkLabel != null)
+                {
+                    job.Reply.ThinkLabel.Foreground = MarkdownParser.GetBrush("#8EA0B5");
+                    job.Reply.ThinkLabel.Text = $"Thought for {job.ThinkClock.Elapsed.TotalSeconds:0.0}s";
+                    ChatFeedback.Text = "Generating reply...";
+                }
+            }
             if (job.Reply == null)
             {
                 job.Turn = new ChatTurn
@@ -317,15 +436,36 @@ public partial class ChatWindow : Window
                     Provider = job.Target.Provider,
                     RuntimeBrand = job.Target.IsLocal ? _launcher.Server.RuntimeBrand : ""
                 };
-                _virt.AddTurn(job.Turn, true);
-                job.Reply = _pendingReply;
-                SetWaiting(false);
-                ChatFeedback.Text = "Generating reply...";
+                if (viewingJob)
+                {
+                    _virt.AddTurn(job.Turn, true);
+                    job.Reply = _pendingReply;
+                    SetWaiting(false);
+                    ChatFeedback.Text = "Generating reply...";
+                }
             }
-            _stream.AppendVisibleText(delta);
+            if (viewingJob && job.Reply != null) _stream.AppendVisibleText(delta);
+            else job.Shown.Append(delta);
         }
 
-        if (!done || job.ShownLen < job.Received.Length) return;
+        if (!done || job.ShownLen < job.Received.Length || !job.ReasoningQueue.IsEmpty) return;
+
+        if (job.IsThinking)
+        {
+            job.IsThinking = false;
+            job.ThoughtDone = true;
+            job.ThinkClock.Stop();
+        }
+        if (job.Turn != null && job.Reasoning.Length > 0)
+        {
+            job.Turn.Reasoning = job.Reasoning.ToString();
+            job.Turn.ThoughtSeconds = job.ThinkClock.Elapsed.TotalSeconds;
+            if (viewingJob && job.Reply?.ThinkLabel != null)
+            {
+                job.Reply.ThinkLabel.Foreground = MarkdownParser.GetBrush("#8EA0B5");
+                job.Reply.ThinkLabel.Text = $"Thought for {job.Turn.ThoughtSeconds:0.0}s";
+            }
+        }
 
         var errMsg = "";
         if (job.Task.IsFaulted)
@@ -334,7 +474,7 @@ public partial class ChatWindow : Window
             errMsg = "The model returned no reply text.";
         if (job.Cts.IsCancellationRequested) errMsg = "Reply stopped.";
 
-        if (job.Reply != null && CurrentConversation != null)
+        if (job.Turn != null && job.Conv != null)
         {
             job.Turn.Content = job.Received.ToString();
             var tot = job.Metrics.TotalTokens ??
@@ -350,23 +490,33 @@ public partial class ChatWindow : Window
             job.Turn.ContextLimit = job.Target.ContextLimit;
             job.Turn.ContextSource = job.Target.ContextSource;
             job.Turn.TokensPerSecond = job.Metrics.TokensPerSecond;
-            if (job.Turn.TokensPerSecond <= 0 && job.Metrics.CompletionTokens > 0)
+            if (job.Turn.TokensPerSecond <= 0)
             {
-                job.Turn.TokensPerSecond = job.Metrics.CompletionTokens.Value / Math.Max(0.1, job.Clock.Elapsed.TotalSeconds);
-                job.Turn.RateEstimated = true;
+                var estTokens = job.Metrics.CompletionTokens is > 0
+                    ? job.Metrics.CompletionTokens.Value
+                    : job.Turn.Content.Length / 4.0;
+                if (estTokens > 0)
+                {
+                    job.Turn.TokensPerSecond = estTokens / Math.Max(0.1, job.Clock.Elapsed.TotalSeconds);
+                    job.Turn.RateEstimated = true;
+                }
             }
-            if (job.Turn.TokensPerSecond > 0) AddRateBadge(job.Reply.RatePanel, job.Turn);
-            CurrentConversation.Messages.Add(job.Turn);
-            _stream.FinalizeControl(job.Reply, job.Turn.Content);
-            _virt.UpdateTurnHeight(job.Reply.Root);
-            if (ChatInfoPanel.Visibility == Visibility.Visible) _info.Update(CurrentConversation);
-            else _info.UpdateContext(CurrentConversation);
+            if (viewingJob && job.Reply != null)
+            {
+                if (job.Turn.TokensPerSecond > 0) AddRateBadge(job.Reply.RatePanel, job.Turn);
+                _stream.FinalizeControl(job.Reply, job.Turn.Content);
+                _virt.UpdateTurnHeight(job.Reply.Root);
+                if (ChatInfoPanel.Visibility == Visibility.Visible) _info.Update(job.Conv);
+                else _info.UpdateContext(job.Conv);
+            }
+            job.Conv.Messages.Add(job.Turn);
             SaveHistoryAsync();
         }
 
-        var finishedConv = CurrentConversation;
+        var finishedConv = job.Conv;
+        if (finishedConv != null) finishedConv.IsGenerating = false;
         var finishedTarget = job.Target;
-        var hadReply = job.Reply != null;
+        var hadReply = job.Turn != null;
         _stream.ClearActive();
         ChatFeedback.Text = string.Join(" ", new[] { errMsg, _storageError }.Where(s => !string.IsNullOrEmpty(s)));
 
@@ -445,7 +595,60 @@ public partial class ChatWindow : Window
         var textCtrl = MessageRenderer.CreateMessageControl(turn.Content, isUser);
         Menus.AttachText((Control)textCtrl, true);
         var surf = new Grid();
-        surf.Children.Add(textCtrl);
+        Border thinkPanel = null;
+        TextBlock thinkLabel = null;
+        TextBox thinkBody = null;
+        if (!isUser)
+        {
+            var hasThought = !string.IsNullOrEmpty(turn.Reasoning) || turn.ThoughtSeconds > 0;
+            thinkLabel = new TextBlock
+            {
+                Text = hasThought ? $"Thought for {turn.ThoughtSeconds:0.0}s" : "Thinking...",
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = MarkdownParser.GetBrush("#8EA0B5"),
+                Cursor = Cursors.Hand
+            };
+            thinkBody = new TextBox
+            {
+                Style = null,
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(8, 6, 4, 2),
+                Margin = new Thickness(0, 4, 0, 0),
+                Foreground = MarkdownParser.GetBrush("#8FA3BA"),
+                FontSize = 12,
+                TextWrapping = TextWrapping.Wrap,
+                IsReadOnly = true,
+                Text = turn.Reasoning ?? "",
+                Visibility = Visibility.Collapsed
+            };
+            var thinkStack = new StackPanel();
+            thinkStack.Children.Add(thinkLabel);
+            thinkStack.Children.Add(thinkBody);
+            thinkPanel = new Border
+            {
+                BorderBrush = MarkdownParser.GetBrush("#2E4257"),
+                BorderThickness = new Thickness(2, 0, 0, 0),
+                Padding = new Thickness(8, 2, 0, 2),
+                Margin = new Thickness(0, 0, 0, 8),
+                Child = thinkStack,
+                Visibility = hasThought ? Visibility.Visible : Visibility.Collapsed
+            };
+            thinkLabel.MouseLeftButtonUp += (_, _) =>
+            {
+                if (string.IsNullOrEmpty(thinkBody.Text)) return;
+                thinkBody.Visibility = thinkBody.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+            };
+            var wrap = new StackPanel();
+            wrap.Children.Add(thinkPanel);
+            wrap.Children.Add(textCtrl);
+            surf.Children.Add(wrap);
+        }
+        else
+        {
+            surf.Children.Add(textCtrl);
+        }
         bubble.Child = surf;
         root.Children.Add(bubble);
 
@@ -495,7 +698,35 @@ public partial class ChatWindow : Window
             } }
         ]);
         if (pop) Animations.BubblePop(bubble, isUser);
-        return new ReplyUiHandle { Root = root, Bubble = bubble, Surface = surf, TextControl = textCtrl, RatePanel = rate, CopyButton = copy, Tag = tag };
+        return new ReplyUiHandle
+        {
+            Root = root,
+            Bubble = bubble,
+            Surface = surf,
+            TextControl = textCtrl,
+            RatePanel = rate,
+            CopyButton = copy,
+            Tag = tag,
+            ThinkPanel = thinkPanel,
+            ThinkLabel = thinkLabel,
+            ThinkBody = thinkBody
+        };
+    }
+
+    private static LinearGradientBrush CreateThinkingShimmerBrush()
+    {
+        var g1 = new GradientStop(Color.FromRgb(0x7B, 0x90, 0xA8), -0.4);
+        var g2 = new GradientStop(Color.FromRgb(0xEC, 0xF4, 0xFF), -0.15);
+        var g3 = new GradientStop(Color.FromRgb(0x7B, 0x90, 0xA8), 0.1);
+        var brush = new LinearGradientBrush(new GradientStopCollection { g1, g2, g3 }, new Point(0, 0.5), new Point(1, 0.5));
+        if (SystemParameters.ClientAreaAnimation)
+        {
+            var dur = new Duration(TimeSpan.FromSeconds(1.35));
+            g1.BeginAnimation(GradientStop.OffsetProperty, new DoubleAnimation(-0.4, 1.0, dur) { RepeatBehavior = RepeatBehavior.Forever });
+            g2.BeginAnimation(GradientStop.OffsetProperty, new DoubleAnimation(-0.15, 1.25, dur) { RepeatBehavior = RepeatBehavior.Forever });
+            g3.BeginAnimation(GradientStop.OffsetProperty, new DoubleAnimation(0.1, 1.5, dur) { RepeatBehavior = RepeatBehavior.Forever });
+        }
+        return brush;
     }
 
     private string GetTurnText(ChatTurn turn)
@@ -522,6 +753,13 @@ public partial class ChatWindow : Window
         AddDetail(panel, "gauge", lbl, turn.RateEstimated ? "Average across the request" : $"Generation speed reported by {brand}");
     }
 
+    public void RefreshModels()
+    {
+        _pickerMode = "";
+        UpdateModelPicker();
+        UpdateControls();
+    }
+
     private void UpdateModelPicker()
     {
         var cfg = App.Settings;
@@ -532,10 +770,12 @@ public partial class ChatWindow : Window
             object selected;
             if (local)
             {
-                if (_pickerMode != "Local")
+                var models = _launcher.PickerModels.Cast<object>().ToList();
+                if (_pickerMode != "Local" || _pickerItems.Count != models.Count)
                 {
+                    _pickerItems = models;
                     ChatModelPicker.ItemTemplate = FindResource("ChatLocalModelItem") as DataTemplate;
-                    ChatModelPicker.ItemsSource = _launcher.PickerModels.ToList();
+                    if (!_filteringModel) ChatModelPicker.ItemsSource = _pickerItems;
                     _pickerMode = "Local";
                 }
                 selected = _launcher.SelectedModel;
@@ -545,19 +785,106 @@ public partial class ChatWindow : Window
             {
                 if (_pickerMode != "External" || !ReferenceEquals(_pickerSettings, cfg))
                 {
+                    _pickerItems = new[] { cfg.ServerModel }.Concat(cfg.ServerModels ?? [])
+                        .Where(s => !string.IsNullOrEmpty(s)).Distinct().OrderBy(s => s, StringComparer.OrdinalIgnoreCase)
+                        .Cast<object>().ToList();
                     ChatModelPicker.ItemTemplate = FindResource("ChatExternalModelItem") as DataTemplate;
-                    ChatModelPicker.ItemsSource = new[] { cfg.ServerModel }.Concat(cfg.ServerModels ?? [])
-                        .Where(s => !string.IsNullOrEmpty(s)).Distinct().OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToList();
+                    if (!_filteringModel) ChatModelPicker.ItemsSource = _pickerItems;
                     _pickerMode = "External";
                     _pickerSettings = cfg;
                 }
                 selected = cfg.ServerModel;
                 ChatModelPicker.ToolTip = !string.IsNullOrEmpty(cfg.ServerModel) ? $"{cfg.ServerModel} ({cfg.ChatServer})" : "Choose a model in Settings > Servers.";
             }
-            if (!Equals(ChatModelPicker.SelectedItem, selected)) ChatModelPicker.SelectedItem = selected;
-            ChatModelPicker.IsEnabled = !(_stream.IsBusy || _pendingStart) && ChatModelPicker.HasItems;
+            if (!_filteringModel && !Equals(ChatModelPicker.SelectedItem, selected)) ChatModelPicker.SelectedItem = selected;
+            ChatModelPicker.IsEnabled = !(_stream.IsBusy || _pendingStart) && (_pickerItems.Count > 0 || ChatModelPicker.HasItems);
+            UpdateThinkingVisibility();
         }
         finally { _settingModel = false; }
+    }
+
+    private void UpdateThinkingVisibility()
+    {
+        var name = App.Settings.ChatServer == "Local" ? _launcher.SelectedModel?.Name : App.Settings.ServerModel;
+        var show = ChatClient.IsThinkingModel(name);
+        ChatThinkingPicker.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        ChatThinkingPicker.IsEnabled = !(_stream.IsBusy || _pendingStart);
+    }
+
+    private void ChatThinkingPicker_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!IsLoaded || ChatThinkingPicker.SelectedItem is not string eff) return;
+        if (string.Equals(App.Settings.ThinkingEffort, eff, StringComparison.OrdinalIgnoreCase)) return;
+        var next = App.Settings.Clone();
+        next.ThinkingEffort = eff;
+        try { SettingsStore.Save(next); App.Settings = next; } catch { }
+    }
+
+    private void ChatModelPicker_OnDropDownOpened(object sender, EventArgs e)
+    {
+        if (_modelSearchBox == null)
+        {
+            ChatModelPicker.ApplyTemplate();
+            _modelSearchBox = ChatModelPicker.Template.FindName("ModelSearchBox", ChatModelPicker) as TextBox;
+            if (_modelSearchBox != null)
+            {
+                _modelSearchBox.TextChanged += (_, _) => ApplyModelFilter();
+                _modelSearchBox.PreviewKeyDown += ModelSearchBox_OnPreviewKeyDown;
+            }
+        }
+        if (_modelSearchBox != null)
+        {
+            _modelSearchBox.Text = "";
+            ApplyModelFilter();
+            Dispatcher.BeginInvoke(() => _modelSearchBox.Focus(), DispatcherPriority.Input);
+        }
+    }
+
+    private void ChatModelPicker_OnDropDownClosed(object sender, EventArgs e)
+    {
+        _filteringModel = false;
+        if (_modelSearchBox != null && _modelSearchBox.Text.Length > 0) _modelSearchBox.Text = "";
+        _settingModel = true;
+        try
+        {
+            ChatModelPicker.ItemsSource = _pickerItems;
+            var sel = App.Settings.ChatServer == "Local" ? (object)_launcher.SelectedModel : App.Settings.ServerModel;
+            if (!Equals(ChatModelPicker.SelectedItem, sel)) ChatModelPicker.SelectedItem = sel;
+        }
+        finally { _settingModel = false; }
+    }
+
+    private void ApplyModelFilter()
+    {
+        var q = _modelSearchBox?.Text.Trim() ?? "";
+        _filteringModel = q.Length > 0;
+        var filtered = q.Length == 0
+            ? _pickerItems
+            : _pickerItems.Where(item => (item is ModelEntry m ? m.Name : item?.ToString() ?? "")
+                .Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
+        _settingModel = true;
+        try
+        {
+            ChatModelPicker.ItemsSource = filtered;
+            if (!_filteringModel)
+            {
+                var sel = App.Settings.ChatServer == "Local" ? (object)_launcher.SelectedModel : App.Settings.ServerModel;
+                ChatModelPicker.SelectedItem = sel;
+            }
+        }
+        finally { _settingModel = false; }
+    }
+
+    private void ModelSearchBox_OnPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape) { ChatModelPicker.IsDropDownOpen = false; e.Handled = true; }
+        else if (e.Key == Key.Enter && ChatModelPicker.Items.Count > 0)
+        {
+            var first = ChatModelPicker.Items[0];
+            ChatModelPicker.IsDropDownOpen = false;
+            ChatModelPicker.SelectedItem = first;
+            e.Handled = true;
+        }
     }
 
     private void SetWaiting(bool visible)
@@ -618,13 +945,43 @@ public partial class ChatWindow : Window
         SaveHistoryAsync();
     }
 
-    private void DeleteConversation(Conversation conv)
+    private void DeleteConversation(Conversation conv, bool skipConfirm = false) =>
+        DeleteConversations([conv], skipConfirm);
+
+    private void DeleteConversations(IReadOnlyList<Conversation> convs, bool skipConfirm = false)
     {
-        var res = AppDialog.Show(this, "Delete chat?", $"Delete '{conv.Title}' and its messages from this PC?", "Delete chat", "Keep chat", DialogKind.Danger);
-        if (!res.Accepted) return;
-        if (CurrentConversation == conv) { ChatList.SelectedIndex = -1; ShowConversation(null); }
-        _virt.RemoveConversation(conv);
-        _history.Remove(conv);
+        var active = _stream.Active?.Conv;
+        var list = convs.Where(c => c != null && c != active).Distinct().ToList();
+        if (list.Count == 0)
+        {
+            if (convs.Contains(active)) ChatFeedback.Text = "Stop the active reply before deleting that chat.";
+            return;
+        }
+        if (!skipConfirm)
+        {
+            var title = list.Count == 1 ? "Delete chat?" : $"Delete {list.Count} chats?";
+            var msg = list.Count == 1
+                ? $"Delete '{list[0].Title}' and its messages from this PC?"
+                : $"Delete {list.Count} selected chats and their messages from this PC?";
+            var res = AppDialog.Show(this, title, msg, list.Count == 1 ? "Delete chat" : "Delete chats", "Keep chats", DialogKind.Danger);
+            if (!res.Accepted) return;
+        }
+        var deletedCurrent = CurrentConversation != null && list.Contains(CurrentConversation);
+        _refreshing = true;
+        try
+        {
+            foreach (var conv in list)
+            {
+                _virt.RemoveConversation(conv);
+                _history.Remove(conv);
+            }
+        }
+        finally { _refreshing = false; }
+        if (deletedCurrent)
+        {
+            ChatList.SelectedIndex = -1;
+            ShowConversation(null);
+        }
         SaveHistoryAsync();
     }
 
@@ -661,6 +1018,27 @@ public partial class ChatWindow : Window
         });
     }
 
+    private static void ShowCopyCheck(Button btn)
+    {
+        var orig = btn.Content;
+        btn.Content = new System.Windows.Shapes.Path
+        {
+            Data = Geometry.Parse("M 20 6 L 9 17 L 4 12"),
+            Stroke = MarkdownParser.GetBrush("#9BE7B5"),
+            StrokeThickness = 2.2,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round,
+            Width = 13,
+            Height = 13,
+            Stretch = Stretch.Uniform,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
+        t.Tick += (_, _) => { t.Stop(); btn.Content = orig; };
+        t.Start();
+    }
+
     private void ScrollToBottom() { _followBottom = true; ChatScroll.ScrollToEnd(); }
 
     private void UpdateJumpButton()
@@ -682,7 +1060,7 @@ public partial class ChatWindow : Window
         if (e.OriginalSource != ChatScroll) return;
         if (e.VerticalChange < 0 || (e.VerticalChange != 0 && e.ExtentHeightChange == 0))
             _followBottom = ChatScroll.ScrollableHeight - ChatScroll.VerticalOffset < 30;
-        if (e.ExtentHeightChange != 0 && _followBottom) ChatScroll.ScrollToEnd();
+        if (e.ExtentHeightChange > 0 && _followBottom) ChatScroll.ScrollToEnd();
         if (e.VerticalChange != 0) { _quote.Hide(); _virt.UpdateViewport(); }
         UpdateJumpButton();
     }
@@ -729,7 +1107,11 @@ public partial class ChatWindow : Window
     }
 
     private void NewChat_OnClick(object sender, RoutedEventArgs e) { ChatList.SelectedIndex = -1; ShowConversation(null); ChatDraft.Focus(); }
-    private void ChatList_OnSelectionChanged(object sender, SelectionChangedEventArgs e) { if (!_refreshing && ChatList.SelectedItem is Conversation c) ShowConversation(c); }
+    private void ChatList_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_refreshing || ChatList.SelectedItems.Count != 1) return;
+        if (ChatList.SelectedItem is Conversation c && c != CurrentConversation) ShowConversation(c);
+    }
     private void ContextButton_OnClick(object sender, RoutedEventArgs e)
     {
         if (!ChatContextPopup.IsOpen) _info.UpdateContext(CurrentConversation);

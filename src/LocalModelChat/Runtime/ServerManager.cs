@@ -63,8 +63,9 @@ public sealed class ServerManager : IDisposable
             throw new InvalidOperationException("GPU expert cache requires GPU offload. Set the expert cache to 0 for CPU mode.");
 
         var useBasin = RuntimeResolver.IsBasinKvMode(rt.Executable.FullName, model.Path, dev, !string.IsNullOrEmpty(model.Mmproj));
+        var useTurbo = !useBasin && RuntimeResolver.IsTurboQuant(rt.Executable.FullName);
         var basinArgs = useBasin ? RuntimeResolver.GetBasinKvArgs(rt.Executable.FullName, model.Path) : [];
-        RuntimeBrand = useBasin ? "BasinKV" : "llama.cpp";
+        RuntimeBrand = useBasin ? "BasinKV" : useTurbo ? "TurboQuant" : "llama.cpp";
         if (useBasin && ActiveContext > 131072) ActiveContext = 131072;
 
         LanEnabled = lan;
@@ -101,6 +102,8 @@ public sealed class ServerManager : IDisposable
         if (ActiveSettings.TryGetValue("CpuExperts", out var ce)) gpuArgs = ["--n-cpu-moe", ce.ToString()!];
         if (ActiveSettings.TryGetValue("KvType", out var kv) && !useBasin)
             kvArgs = ["--cache-type-k", kv.ToString()!, "--cache-type-v", kv.ToString()!];
+        else if (useTurbo)
+            kvArgs = ["--cache-type-k", "turbo4", "--cache-type-v", "turbo4"];
 
         var flags = new Dictionary<string, string>
         {
@@ -119,8 +122,8 @@ public sealed class ServerManager : IDisposable
 
         var layers = dev == "none" ? "0" : hasGpuLayers ? gpuLayers.ToString() : useBasin ? "99" : "auto";
         var headroom = ActiveSettings.TryGetValue("Headroom", out var hr) ? Convert.ToInt32(hr) : 1536;
-        var batch = ActiveSettings.TryGetValue("BatchSize", out var bs) ? Convert.ToInt32(bs) : 256;
-        var ubatch = Math.Min(128, batch);
+        var batch = ActiveSettings.TryGetValue("BatchSize", out var bs) ? Convert.ToInt32(bs) : dev == "none" ? 256 : 512;
+        var ubatch = Math.Min(dev == "none" ? 128 : 256, batch);
         var parallel = ActiveSettings.TryGetValue("ParallelSlots", out var ps) ? Math.Max(1, Convert.ToInt32(ps)) : 1;
 
         var args = new List<string>
@@ -200,10 +203,10 @@ public sealed class ServerManager : IDisposable
             var tail = "";
             if (!string.IsNullOrEmpty(LogPath) && File.Exists(LogPath))
             {
-                var lines = ReadTail(LogPath, 4);
+                var lines = ReadTail(LogPath, 8);
                 tail = string.Join(Environment.NewLine, lines);
             }
-            throw new InvalidOperationException($"llama-server exited ({Server.ExitCode}). {tail}");
+            throw new InvalidOperationException(FormatExitError(Server.ExitCode, tail, ActiveModel?.Name ?? "This model"));
         }
         if (DateTime.UtcNow >= _deadline)
             throw new TimeoutException("The model timed out during loading. See the server log.");
@@ -302,6 +305,16 @@ public sealed class ServerManager : IDisposable
             }
         }
         return list.Distinct().OrderBy(x => x).ToArray();
+    }
+
+    private static string FormatExitError(int exitCode, string tail, string modelName)
+    {
+        if (tail.Contains("requires a weight scale", StringComparison.OrdinalIgnoreCase) &&
+            tail.Contains("is missing", StringComparison.OrdinalIgnoreCase))
+        {
+            return $"'{modelName}' uses an older NVFP4/FP8 format missing required .scale tensors. Download a re-converted GGUF or a standard quant (e.g. Q4_K_M, IQ4_XS).";
+        }
+        return $"llama-server exited ({exitCode}). {tail}";
     }
 
     public static string[] ReadTail(string path, int maxLines)

@@ -71,8 +71,7 @@ public static class ThinkingPatterns
         new() { Id = "grid", Name = "Matrix grid", Detail = "A diagonal wave across a 3x3 cube grid", Custom = true },
         new() { Id = "hourglass", Name = "Hourglass", Detail = "Sand drains and the frame flips cleanly", Custom = true },
         new() { Id = "gyro", Name = "3D gyroscope", Detail = "Tilted orbital rings around a pulsing core", Custom = true },
-        new() { Id = "material", Name = "Material spinner", Detail = "Smooth rotating ring with a breathing arc", Custom = true },
-        new() { Id = "compose", Name = "Material expressive", Detail = "Jetpack Compose style snap-chase ring", Custom = true },
+        new() { Id = "compose", Name = "Material spinner", Detail = "Original Material rotating arc spinner", Custom = true },
         new() { Id = "classic", Name = "Classic radial", Detail = "Twelve radial ticks fading in sequence", Custom = true }
     ];
 

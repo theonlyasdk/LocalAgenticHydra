@@ -31,7 +31,7 @@ public partial class DownloaderWindow : Window
     private bool _direct;
     private bool _closing;
 
-    public DownloaderWindow(Window owner, LauncherWindow launcher)
+    public DownloaderWindow(Window owner, LauncherWindow launcher, string initialQuery = null)
     {
         _launcher = launcher;
         InitializeComponent();
@@ -60,7 +60,12 @@ public partial class DownloaderWindow : Window
 
         _tick.Tick += (_, _) => UpdateTransferProgress();
         Closing += OnClosingCheck;
-        ContentRendered += (_, _) => { HubQuery.Focus(); _ = SearchAsync(); };
+        ContentRendered += (_, _) =>
+        {
+            if (!string.IsNullOrWhiteSpace(initialQuery)) HubQuery.Text = initialQuery;
+            HubQuery.Focus();
+            _ = SearchAsync();
+        };
         UpdateControls();
     }
 
@@ -89,6 +94,7 @@ public partial class DownloaderWindow : Window
     private void AttachMenus()
     {
         Menus.AttachText(HubQuery);
+        Menus.AttachCopy(HubStatus);
         Menus.Attach(HubRepositories,
         [
             new() { Label = "Open on Hugging Face", Enable = c => c.Row is HubRepoRow, Run = c =>
@@ -203,6 +209,13 @@ public partial class DownloaderWindow : Window
         var txt = _prog.Verifying
             ? "Verifying downloaded file..."
             : $"{AppPaths.FormatSize(got)} of {AppPaths.FormatSize(v.Bytes)}  /  {AppPaths.FormatSize((long)rate)}/s";
+        if (!_prog.Verifying && rate > 1 && v.Bytes > got)
+        {
+            var eta = TimeSpan.FromSeconds((v.Bytes - got) / rate);
+            txt += eta.TotalHours >= 1
+                ? $"  /  ETA {(int)eta.TotalHours}:{eta.Minutes:D2}:{eta.Seconds:D2}"
+                : $"  /  ETA {eta.Minutes:D2}:{eta.Seconds:D2}";
+        }
         if (!_prog.Verifying && _prog.Streams > 1) txt += $"  /  {_prog.Streams} connections";
         if (v.Files.Count > 1 && _prog.Part > 0) txt += $"  /  File {_prog.Part} of {v.Files.Count}";
         HubTransfer.Text = txt;
@@ -320,7 +333,13 @@ public partial class DownloaderWindow : Window
     private void SizeFilter_OnSelectionChanged(object sender, SelectionChangedEventArgs e) { if (_cts == null && IsLoaded) _ = SearchAsync(); }
     private void RepoSort_OnSelectionChanged(object sender, SelectionChangedEventArgs e) => ApplySort(HubRepositories, HubRepoSort.SelectedItem as string);
     private void FileSort_OnSelectionChanged(object sender, SelectionChangedEventArgs e) => ApplySort(HubVariants, HubFileSort.SelectedItem as string);
-    private void Cancel_OnClick(object sender, RoutedEventArgs e) { _cts?.Cancel(); HubStatus.Text = "Cancelling download..."; UpdateControls(); }
+    private void Cancel_OnClick(object sender, RoutedEventArgs e)
+    {
+        _tick.Stop();
+        _cts?.Cancel();
+        HubStatus.Text = "Cancelling download...";
+        UpdateControls();
+    }
     private void Close_OnClick(object sender, RoutedEventArgs e) => Close();
 
     private void Repositories_OnSelectionChanged(object sender, SelectionChangedEventArgs e)

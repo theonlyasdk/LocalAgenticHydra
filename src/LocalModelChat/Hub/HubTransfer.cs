@@ -107,11 +107,14 @@ public static class HubTransfer
                     throw new InvalidDataException("Download server returned an unexpected file size.");
 
                 using var input = await res.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
+                using var inputReg = timeout.Token.Register(input.Dispose);
                 using var output = new FileStream(path, ranged ? FileMode.Open : FileMode.Truncate,
                     FileAccess.Write, FileShare.Write, 65536, true);
+                using var outputReg = ct.Register(output.Dispose);
                 output.Position = offset;
                 while (offset < end)
                 {
+                    ct.ThrowIfCancellationRequested();
                     timeout.CancelAfter(TimeoutMs);
                     var n = await input.ReadAsync(buf.AsMemory(0, (int)Math.Min(buf.Length, end - offset)), timeout.Token).ConfigureAwait(false);
                     timeout.CancelAfter(-1);
@@ -132,8 +135,8 @@ public static class HubTransfer
             }
             catch (Exception ex)
             {
-                ct.ThrowIfCancellationRequested();
-                var retry = ex is IOException or HttpRequestException or OperationCanceledException || timeout.IsCancellationRequested;
+                if (ct.IsCancellationRequested) throw new OperationCanceledException(ct);
+                var retry = ex is IOException or HttpRequestException or OperationCanceledException or ObjectDisposedException || timeout.IsCancellationRequested;
                 if (!retry || attempt == 2 || offset == end)
                 {
                     if (timeout.IsCancellationRequested) throw new IOException("The download connection timed out.", ex);

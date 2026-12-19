@@ -27,6 +27,17 @@ public static class RuntimeResolver
             .FirstOrDefault();
     }
 
+    private static readonly Lazy<bool> NvidiaDetected = new(DetectNvidiaGpu);
+
+    public static bool HasNvidiaGpu() => NvidiaDetected.Value;
+
+    private static bool DetectNvidiaGpu()
+    {
+        if (FindOnPath("nvidia-smi.exe") != null) return true;
+        var sys32 = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "nvidia-smi.exe");
+        return File.Exists(sys32);
+    }
+
     public static ResolvedRuntime Resolve(AppSettings cfg, string sourceOverride = null)
     {
         var src = sourceOverride ?? cfg.RuntimeSource;
@@ -41,13 +52,18 @@ public static class RuntimeResolver
         else if (src == "Managed")
         {
             exe = GetManagedRuntime(cfg.RuntimePackage);
-            if (cfg.RuntimePackage == "cpu") dev = "none";
+            if (cfg.RuntimePackage is "cpu" or "turboquant-cpu") dev = "none";
         }
         else
         {
             var sys = FindOnPath("llama-server.exe");
             if (sys != null) exe = new FileInfo(sys);
-            else exe = GetManagedRuntime("cpu") ?? GetManagedRuntime("vulkan");
+            else exe = (HasNvidiaGpu() ? GetManagedRuntime("cuda") : null)
+                ?? GetManagedRuntime("turboquant-vulkan")
+                ?? GetManagedRuntime("vulkan")
+                ?? GetManagedRuntime("cuda")
+                ?? GetManagedRuntime("turboquant-cpu")
+                ?? GetManagedRuntime("cpu");
         }
 
         if (cfg.RuntimeDevice == "CPU only") dev = "none";
@@ -63,8 +79,17 @@ public static class RuntimeResolver
     public static bool IsBasinKvMode(string exePath, string modelPath, string dev, bool hasMmproj) =>
         dev != "none" && !hasMmproj && GetBasinKvArgs(exePath, modelPath).Length > 0;
 
+    public static bool IsTurboQuant(string exePath) =>
+        (exePath ?? "").Contains("turboquant", StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsCuda(string exePath) =>
+        (exePath ?? "").Contains("-cuda-", StringComparison.OrdinalIgnoreCase);
+
     public static string GetBrand(string exePath, string modelPath, string dev, bool hasMmproj) =>
-        IsBasinKvMode(exePath, modelPath, dev, hasMmproj) ? "BasinKV" : "llama.cpp";
+        IsBasinKvMode(exePath, modelPath, dev, hasMmproj) ? "BasinKV"
+        : IsTurboQuant(exePath) ? "TurboQuant"
+        : IsCuda(exePath) ? "llama.cpp CUDA"
+        : "llama.cpp";
 
     public static string GetSelectedBrand(AppSettings cfg, ModelEntry sel)
     {

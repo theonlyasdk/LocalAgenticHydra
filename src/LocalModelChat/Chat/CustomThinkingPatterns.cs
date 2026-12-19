@@ -33,7 +33,6 @@ internal static class CustomThinkingPatterns
             case "grid": BuildGrid(stage, anim); return true;
             case "hourglass": BuildHourglass(stage, anim); return true;
             case "gyro": BuildGyro(stage, anim); return true;
-            case "material": BuildMaterial(stage, anim); return true;
             case "compose": BuildCompose(stage, anim); return true;
             case "classic": BuildClassic(stage, anim); return true;
             default: return false;
@@ -398,53 +397,13 @@ internal static class CustomThinkingPatterns
         }
     }
 
-    private static void BuildMaterial(Canvas c, bool anim)
-    {
-        // Classic Material indeterminate ring (no track, continuous rotation + breathing arc dash offset).
-        const double d = 18.0;
-        const double st = 2.0;
-        var circUnits = Math.PI * (d - st) / st;
-        var rot = new RotateTransform(0, d / 2, d / 2);
-        var ring = new Ellipse
-        {
-            Width = d,
-            Height = d,
-            Stroke = Brush(0.55),
-            StrokeThickness = st,
-            StrokeDashCap = PenLineCap.Round,
-            StrokeDashArray = [circUnits * 0.42, circUnits],
-            StrokeDashOffset = 0,
-            RenderTransform = rot
-        };
-        Canvas.SetLeft(ring, 15);
-        Canvas.SetTop(ring, 3);
-        c.Children.Add(ring);
-        if (!anim) return;
-
-        LinearLoop(rot, RotateTransform.AngleProperty, 0, 360, 1568);
-        var dash = new DoubleAnimationUsingKeyFrames { Duration = new Duration(TimeSpan.FromMilliseconds(1400)), RepeatBehavior = RepeatBehavior.Forever };
-        var ease = new KeySpline(0.4, 0, 0.2, 1);
-        dash.KeyFrames.Add(new SplineDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.Zero), ease));
-        dash.KeyFrames.Add(new SplineDoubleKeyFrame(-circUnits * 0.35, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(700)), ease));
-        dash.KeyFrames.Add(new SplineDoubleKeyFrame(-circUnits, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(1400)), ease));
-        ring.BeginAnimation(Shape.StrokeDashOffsetProperty, dash);
-    }
-
     private static void BuildCompose(Canvas c, bool anim)
     {
-        // Jetpack Compose CircularProgressIndicator style: crisp track + fast snap-grow/shrink head/tail arc.
+        // Original Material Design indeterminate spinner: no track, smooth 360deg rotation + growing/shrinking arc.
         const double d = 18.0;
-        const double st = 2.4;
-        var track = new Ellipse { Width = d, Height = d, Stroke = new SolidColorBrush(Color.FromArgb(46, 119, 185, 254)), StrokeThickness = st };
-        Canvas.SetLeft(track, 15);
-        Canvas.SetTop(track, 3);
-        c.Children.Add(track);
-
+        const double st = 2.0;
         var circ = Math.PI * (d - st) / st;
-        var outerRot = new RotateTransform(0, d / 2, d / 2);
-        var holder = new Canvas { Width = d, Height = d, RenderTransform = outerRot };
-
-        var headRot = new RotateTransform(0, d / 2, d / 2);
+        var rot = new RotateTransform(0, d / 2, d / 2);
         var arc = new Ellipse
         {
             Width = d,
@@ -452,28 +411,21 @@ internal static class CustomThinkingPatterns
             Stroke = Brush(0.65),
             StrokeThickness = st,
             StrokeDashCap = PenLineCap.Round,
-            StrokeDashArray = [circ * 0.62, circ],
+            StrokeDashArray = [circ * 0.35, circ * 0.65],
             StrokeDashOffset = 0,
-            RenderTransform = headRot
+            RenderTransform = rot
         };
-        holder.Children.Add(arc);
-        Canvas.SetLeft(holder, 15);
-        Canvas.SetTop(holder, 3);
-        c.Children.Add(holder);
+        Canvas.SetLeft(arc, 15);
+        Canvas.SetTop(arc, 3);
+        c.Children.Add(arc);
 
         if (!anim) return;
-        LinearLoop(outerRot, RotateTransform.AngleProperty, 0, 360, 1332);
+        LinearLoop(rot, RotateTransform.AngleProperty, 0, 360, 1568);
         var ease = new KeySpline(0.4, 0, 0.2, 1);
-        var stepRot = new DoubleAnimationUsingKeyFrames { Duration = new Duration(TimeSpan.FromMilliseconds(1332)), RepeatBehavior = RepeatBehavior.Forever };
-        stepRot.KeyFrames.Add(new SplineDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.Zero), ease));
-        stepRot.KeyFrames.Add(new SplineDoubleKeyFrame(290, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(666)), ease));
-        stepRot.KeyFrames.Add(new SplineDoubleKeyFrame(580, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(1332)), ease));
-        headRot.BeginAnimation(RotateTransform.AngleProperty, stepRot);
-
-        var dash = new DoubleAnimationUsingKeyFrames { Duration = new Duration(TimeSpan.FromMilliseconds(1332)), RepeatBehavior = RepeatBehavior.Forever };
-        dash.KeyFrames.Add(new SplineDoubleKeyFrame(circ * 0.50, KeyTime.FromTimeSpan(TimeSpan.Zero), ease));
-        dash.KeyFrames.Add(new SplineDoubleKeyFrame(-circ * 0.08, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(666)), ease));
-        dash.KeyFrames.Add(new SplineDoubleKeyFrame(circ * 0.50, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(1332)), ease));
+        var dash = new DoubleAnimationUsingKeyFrames { Duration = new Duration(TimeSpan.FromMilliseconds(1568)), RepeatBehavior = RepeatBehavior.Forever };
+        dash.KeyFrames.Add(new SplineDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.Zero), ease));
+        dash.KeyFrames.Add(new SplineDoubleKeyFrame(-circ * 0.55, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(784)), ease));
+        dash.KeyFrames.Add(new SplineDoubleKeyFrame(-circ, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(1568)), ease));
         arc.BeginAnimation(Shape.StrokeDashOffsetProperty, dash);
     }
 

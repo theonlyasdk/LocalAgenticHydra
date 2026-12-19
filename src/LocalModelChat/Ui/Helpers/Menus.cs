@@ -63,6 +63,16 @@ public static class Menus
         ctrl.ContextMenu = menu;
     }
 
+    public static void AttachCopy(TextBlock tb, string label = "Copy message") => Attach(tb,
+    [
+        new MenuAction
+        {
+            Label = label,
+            Enable = s => !string.IsNullOrEmpty(((TextBlock)s.Control).Text),
+            Run = s => Clipboard.SetText(((TextBlock)s.Control).Text)
+        }
+    ]);
+
     public static void AttachText(Control ctrl, bool readOnly = false)
     {
         var list = new List<MenuAction>();

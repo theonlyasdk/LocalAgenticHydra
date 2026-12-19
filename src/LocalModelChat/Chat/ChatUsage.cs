@@ -20,7 +20,7 @@ public static class ChatUsage
     private static readonly Regex SlashSuffixRx = new(@"\s+/\s+.*$", RegexOptions.Compiled);
     private static readonly Regex OrgPrefixRx = new(@"^[^\s/]+/", RegexOptions.Compiled);
     private static readonly Regex GgufExtRx = new(@"\.gguf$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-    private static readonly Regex QuantTailRx = new(@"[-_ .](?:i?q[1-8](?:[_-][a-z0-9]+)*|bf16|f16|f32)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex QuantTailRx = new(@"[-_ .](?:i?q[1-8](?:[_-][a-z0-9]+)*|nvfp4|nvfp|mxfp4|tq[12]_0|bf16|f16|f32)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     public static ChatTurn GetLatestAssistant(Conversation chat)
     {

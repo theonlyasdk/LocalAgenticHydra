@@ -154,14 +154,14 @@ public sealed class ChatInfoController
         var ratio = hasLim && hasUsed ? Math.Max(0.0, Math.Min(1.0, (double)used.Value / limit.Value)) : 0.0;
 
         if (ratio <= 0) _win.ChatContextArc.Data = null;
-        else if (ratio >= 0.999) _win.ChatContextArc.Data = Geometry.Parse("M 9.5,2 A 7.5,7.5 0 1 1 9.49,2 Z");
+        else if (ratio >= 0.999) _win.ChatContextArc.Data = Geometry.Parse("M 8.5,1 A 7.5,7.5 0 1 1 8.49,1 Z");
         else
         {
             var ang = 2.0 * Math.PI * ratio - Math.PI / 2.0;
-            var x = (9.5 + 7.5 * Math.Cos(ang)).ToString("0.###", CultureInfo.InvariantCulture);
-            var y = (9.5 + 7.5 * Math.Sin(ang)).ToString("0.###", CultureInfo.InvariantCulture);
+            var x = (8.5 + 7.5 * Math.Cos(ang)).ToString("0.###", CultureInfo.InvariantCulture);
+            var y = (8.5 + 7.5 * Math.Sin(ang)).ToString("0.###", CultureInfo.InvariantCulture);
             var large = ratio > 0.5 ? 1 : 0;
-            _win.ChatContextArc.Data = Geometry.Parse($"M 9.5,2 A 7.5,7.5 0 {large} 1 {x},{y}");
+            _win.ChatContextArc.Data = Geometry.Parse($"M 8.5,1 A 7.5,7.5 0 {large} 1 {x},{y}");
         }
         _win.ChatContextArc.Stroke = MarkdownParser.GetBrush(
             ratio >= 0.9 ? "#E66A6A" : ratio >= 0.75 ? "#E8B84B" : "#6EB5FF");
@@ -203,5 +203,17 @@ public sealed class ChatInfoController
         _win.ChatContextColCached.Width = new GridLength(cached, GridUnitType.Star);
         _win.ChatContextColOutput.Width = new GridLength(outp, GridUnitType.Star);
         _win.ChatContextColFree.Width = new GridLength(hasLim ? free : hasUsed ? 0 : 1, GridUnitType.Star);
+
+        var (sysEst, toolEst) = ChatStreamingController.EstimatePromptOverhead(App.Settings.EnableTools);
+        var showOverhead = sysEst > 0 || toolEst > 0;
+        var overheadVis = showOverhead ? Visibility.Visible : Visibility.Collapsed;
+        _win.ChatContextOverheadDivider.Visibility = overheadVis;
+        _win.ChatContextOverheadGrid.Visibility = overheadVis;
+        _win.ChatContextOverheadNote.Visibility = overheadVis;
+        if (showOverhead)
+        {
+            _win.ChatContextSystemText.Text = $"~{sysEst:N0}";
+            _win.ChatContextToolsText.Text = $"~{toolEst:N0}";
+        }
     }
 }

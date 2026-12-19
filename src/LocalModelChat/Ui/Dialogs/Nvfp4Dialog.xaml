@@ -1,0 +1,83 @@
+<Window x:Class="LocalModelChat.Ui.Dialogs.Nvfp4Dialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:LocalModelChat.Ui.Controls"
+        Title="NVFP4 &amp; NVIDIA Helper" Width="540" SizeToContent="Height" MaxHeight="680"
+        Background="#141920" Foreground="#ECF2FA" FontFamily="Segoe UI"
+        ResizeMode="NoResize" WindowStartupLocation="CenterOwner" UseLayoutRounding="True">
+    <DockPanel>
+        <controls:TitleBar DockPanel.Dock="Top"/>
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel Margin="22,16,22,20">
+                <TextBlock Text="NVFP4 &amp; NVIDIA Helper" FontFamily="Segoe UI Light" FontSize="24" Foreground="#ECF2FA"/>
+                <TextBlock Text="Check, run, or convert 4-bit NVIDIA models in 3 easy steps."
+                           Foreground="#ACB9CA" FontSize="12.5" Margin="0,3,0,16" TextWrapping="Wrap"/>
+
+                <Border Background="#1B232E" BorderBrush="#2E3D4F" BorderThickness="1" CornerRadius="9" Padding="14,12" Margin="0,0,0,10">
+                    <StackPanel>
+                        <TextBlock Text="1. Pick a model file" FontWeight="SemiBold" FontSize="13.5" Foreground="#ECF2FA"/>
+                        <DockPanel Margin="0,8,0,0">
+                            <Button x:Name="PickFileBtn" DockPanel.Dock="Right" Content="Choose file..." MinWidth="106" Height="30"
+                                    Margin="8,0,0,0" Click="PickFile_OnClick"/>
+                            <TextBox x:Name="ModelPathBox" IsReadOnly="True" Height="30" FontSize="12"
+                                     Tag="No model selected" VerticalContentAlignment="Center"/>
+                        </DockPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,9,0,0">
+                            <Ellipse x:Name="ModelDot" Width="8" Height="8" Fill="#6EB5FF" Margin="0,1,8,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="ModelStatus" Text="Choose a GGUF file to check if it works with NVFP4."
+                                       Foreground="#C4D1E0" FontSize="12" TextWrapping="Wrap" MaxWidth="440"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <Border Background="#1B232E" BorderBrush="#2E3D4F" BorderThickness="1" CornerRadius="9" Padding="14,12" Margin="0,0,0,10">
+                    <DockPanel>
+                        <Button x:Name="InstallCudaBtn" DockPanel.Dock="Right" Content="Install CUDA" MinWidth="106" Height="30"
+                                VerticalAlignment="Center" Margin="10,0,0,0" Click="InstallCuda_OnClick"/>
+                        <StackPanel>
+                            <TextBlock Text="2. NVIDIA CUDA engine" FontWeight="SemiBold" FontSize="13.5" Foreground="#ECF2FA"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,5,0,0">
+                                <Ellipse x:Name="CudaDot" Width="8" Height="8" Fill="#8EA0B5" Margin="0,1,8,0" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="CudaStatus" Text="Checking..." Foreground="#C4D1E0" FontSize="12" TextWrapping="Wrap"/>
+                            </StackPanel>
+                            <TextBlock Text="Doesn't remove Vulkan or TurboQuant." Foreground="#7E93AA" FontSize="11" Margin="16,2,0,0"/>
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+
+                <Border Background="#1B232E" BorderBrush="#2E3D4F" BorderThickness="1" CornerRadius="9" Padding="14,12" Margin="0,0,0,14">
+                    <StackPanel>
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                                <ComboBox x:Name="QuantBox" Style="{DynamicResource DarkDropdown}" Width="116" Height="32"
+                                          Margin="0,0,8,0" ToolTip="Choose output format"/>
+                                <Button x:Name="ConvertBtn" Content="Convert" MinWidth="88" Height="32"
+                                        Background="#2E547A" Foreground="#ECF2FA" Click="Convert_OnClick"/>
+                            </StackPanel>
+                            <StackPanel>
+                                <TextBlock Text="3. Shrink a full-size model" FontWeight="SemiBold" FontSize="13.5" Foreground="#ECF2FA"/>
+                                <TextBlock x:Name="ConvertHint" Text="llama-quantize doesn't write NVFP4 yet — pick Q4_K_M or IQ4_XS."
+                                           Foreground="#ACB9CA" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </DockPanel>
+                        <ProgressBar x:Name="ConvertBar" Height="6" IsIndeterminate="True" Visibility="Collapsed" Margin="0,10,0,0"/>
+                        <TextBox x:Name="ConvertLog" Visibility="Collapsed" IsReadOnly="True" Height="110" Margin="0,8,0,0"
+                                 FontFamily="Consolas" FontSize="11" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
+                                 Background="#121820" BorderBrush="#2B394B" Foreground="#C4D1E0" Padding="8,6"
+                                 VerticalContentAlignment="Top"/>
+                    </StackPanel>
+                </Border>
+
+                <DockPanel>
+                    <Button x:Name="FindHfBtn" DockPanel.Dock="Left" Content="Find NVFP4 on Hugging Face" Height="32"
+                            Padding="12,0" Click="FindHf_OnClick"/>
+                    <Button x:Name="CloseBtn" DockPanel.Dock="Right" Content="Close" MinWidth="84" Height="32"
+                            IsCancel="True" Click="Close_OnClick"/>
+                    <Button x:Name="CancelConvertBtn" DockPanel.Dock="Right" Content="Cancel" MinWidth="84" Height="32"
+                            Margin="0,0,8,0" Visibility="Collapsed" Click="CancelConvert_OnClick"/>
+                    <Grid/>
+                </DockPanel>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</Window>

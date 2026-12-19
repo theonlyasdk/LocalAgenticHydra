@@ -75,37 +75,51 @@ public sealed class ChatQuoteController
         if (ctrl == null) { Hide(); return; }
 
         string text;
-        Rect localRect;
+        Rect startRect, endRect;
         if (ctrl is TextBox tb)
         {
             text = tb.SelectedText;
             if (string.IsNullOrWhiteSpace(text)) { Hide(); return; }
-            localRect = tb.GetRectFromCharacterIndex(tb.SelectionStart);
+            startRect = tb.GetRectFromCharacterIndex(tb.SelectionStart);
+            endRect = tb.GetRectFromCharacterIndex(tb.SelectionStart + tb.SelectionLength, true);
         }
         else if (ctrl is RichTextBox rtb)
         {
             text = rtb.Selection.Text;
             if (string.IsNullOrWhiteSpace(text)) { Hide(); return; }
-            localRect = rtb.Selection.Start.GetCharacterRect(LogicalDirection.Forward);
+            startRect = rtb.Selection.Start.GetCharacterRect(LogicalDirection.Forward);
+            endRect = rtb.Selection.End.GetCharacterRect(LogicalDirection.Backward);
         }
         else { Hide(); return; }
 
-        if (localRect.IsEmpty || double.IsInfinity(localRect.Left) || double.IsInfinity(localRect.Top))
+        if (startRect.IsEmpty || double.IsInfinity(startRect.Left) || double.IsInfinity(startRect.Top))
         {
             Hide();
             return;
         }
+        if (endRect.IsEmpty || double.IsInfinity(endRect.Left) || double.IsInfinity(endRect.Top))
+            endRect = startRect;
 
         var ps = PresentationSource.FromVisual(ctrl);
         if (ps?.CompositionTarget == null) { Hide(); return; }
         var toDip = ps.CompositionTarget.TransformFromDevice;
-        var screenPt = ctrl.PointToScreen(new Point(localRect.Left + Math.Max(0, localRect.Width * 0.5), localRect.Top));
+
+        // Center horizontally and vertically over the selection bounds.
+        var minY = Math.Min(startRect.Top, endRect.Top);
+        var maxY = Math.Max(startRect.Bottom, endRect.Bottom);
+        var midX = Math.Abs(endRect.Top - startRect.Top) < 4
+            ? (startRect.Left + endRect.Right) * 0.5
+            : ctrl.ActualWidth * 0.5;
+        var midY = (minY + maxY) * 0.5;
+        var screenPt = ctrl.PointToScreen(new Point(midX, midY));
         var dipPt = toDip.Transform(screenPt);
 
         _quoteText = text;
         _source = ctrl;
-        _popup.HorizontalOffset = Math.Max(8, dipPt.X - 30);
-        _popup.VerticalOffset = Math.Max(8, dipPt.Y - 36);
+        var popW = 78.0;
+        var popH = 30.0;
+        _popup.HorizontalOffset = Math.Max(8, dipPt.X - popW * 0.5);
+        _popup.VerticalOffset = Math.Max(8, dipPt.Y - popH * 0.5);
         _popup.IsOpen = true;
     }
 

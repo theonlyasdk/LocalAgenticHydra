@@ -4,6 +4,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using LocalModelChat.Core;
+using LocalModelChat.Tools;
 
 namespace LocalModelChat.Chat;
 
@@ -36,8 +37,26 @@ public static class ChatClient
         return JsonSerializer.Serialize(payload);
     }
 
+    public static Task StreamAsync(ChatTarget target, string body, CompletionMetrics metrics,
+        Action<string> onChunk, CancellationToken ct) =>
+        StreamAsync(target, body, metrics, onChunk, null, ct);
+
+    public static readonly HashSet<string> ObservedThinkingModels = new(StringComparer.OrdinalIgnoreCase);
+
+    public static bool IsThinkingModel(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return false;
+        if (ObservedThinkingModels.Contains(name)) return true;
+        var s = name.ToLowerInvariant();
+        return s.Contains("qwen3") || s.Contains("deepseek-r1") || s.Contains("qwq") ||
+               s.Contains("thinking") || s.Contains("reasoner") || s.Contains("reasoning") ||
+               s.Contains("minicpm") || s.Contains("ornith") || s.Contains("gemma-4") || s.Contains("gemma4") ||
+               s.Contains("gpt-oss") || s.Contains("glm-4") || s.Contains("glm4") ||
+               s.Contains("r1-") || s.Contains("r1:") || s.Contains("o1-") || s.Contains("o3-") || s.Contains("o4-");
+    }
+
     public static async Task StreamAsync(ChatTarget target, string body, CompletionMetrics metrics,
-        Action<string> onChunk, CancellationToken ct)
+        Action<string> onChunk, List<ToolCall> toolCalls, CancellationToken ct, Action<string> onReasoning = null)
     {
         var handler = new HttpClientHandler
         {
@@ -74,9 +93,13 @@ public static class ChatClient
             using var doc = JsonDocument.Parse(txt);
             ReadMetrics(doc.RootElement, metrics);
             if (doc.RootElement.TryGetProperty("choices", out var ch) && ch.GetArrayLength() > 0 &&
-                ch[0].TryGetProperty("message", out var msg) && msg.TryGetProperty("content", out var c) &&
-                c.GetString() is { Length: > 0 } reply)
-                onChunk(reply);
+                ch[0].TryGetProperty("message", out var msg))
+            {
+                if (msg.TryGetProperty("content", out var c) && c.GetString() is { Length: > 0 } reply)
+                    onChunk(reply);
+                if (toolCalls != null && msg.TryGetProperty("tool_calls", out var tcs) && tcs.ValueKind == JsonValueKind.Array)
+                    ReadToolCalls(tcs, toolCalls);
+            }
             return;
         }
 
@@ -116,9 +139,20 @@ public static class ChatClient
                 var c0 = ch[0];
                 if (c0.TryGetProperty("finish_reason", out var fr) && fr.ValueKind == JsonValueKind.String)
                     finished = true;
-                if (c0.TryGetProperty("delta", out var d) && d.TryGetProperty("content", out var ctEl) &&
-                    ctEl.GetString() is { Length: > 0 } piece)
-                    onChunk(piece);
+                if (c0.TryGetProperty("delta", out var d))
+                {
+                    if (onReasoning != null)
+                    {
+                        if (d.TryGetProperty("reasoning_content", out var rc) && rc.GetString() is { Length: > 0 } r1)
+                            onReasoning(r1);
+                        else if (d.TryGetProperty("reasoning", out var rg) && rg.GetString() is { Length: > 0 } r2)
+                            onReasoning(r2);
+                    }
+                    if (d.TryGetProperty("content", out var ctEl) && ctEl.GetString() is { Length: > 0 } piece)
+                        onChunk(piece);
+                    if (toolCalls != null && d.TryGetProperty("tool_calls", out var tcs) && tcs.ValueKind == JsonValueKind.Array)
+                        ReadToolCalls(tcs, toolCalls);
+                }
             }
         }
     }
@@ -141,6 +175,22 @@ public static class ChatClient
             .Distinct()
             .OrderBy(s => s, StringComparer.OrdinalIgnoreCase)
             .ToList();
+    }
+
+    private static void ReadToolCalls(JsonElement arr, List<ToolCall> calls)
+    {
+        foreach (var el in arr.EnumerateArray())
+        {
+            var idx = el.TryGetProperty("index", out var ix) && ix.TryGetInt32(out var n) ? n : calls.Count;
+            while (calls.Count <= idx) calls.Add(new ToolCall());
+            var tc = calls[idx];
+            if (el.TryGetProperty("id", out var id) && id.GetString() is { Length: > 0 } idStr) tc.Id = idStr;
+            if (el.TryGetProperty("function", out var fn) && fn.ValueKind == JsonValueKind.Object)
+            {
+                if (fn.TryGetProperty("name", out var nm) && nm.GetString() is { Length: > 0 } nmStr) tc.Name += nmStr;
+                if (fn.TryGetProperty("arguments", out var ag) && ag.GetString() is { } agStr) tc.Arguments += agStr;
+            }
+        }
     }
 
     private static void ReadMetrics(JsonElement pkt, CompletionMetrics m)

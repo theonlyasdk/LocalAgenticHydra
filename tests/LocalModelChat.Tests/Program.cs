@@ -7,6 +7,7 @@ using LocalModelChat.Chat;
 using LocalModelChat.Core;
 using LocalModelChat.Gguf;
 using LocalModelChat.Runtime;
+using LocalModelChat.Tools;
 using LocalModelChat.Ui.Helpers;
 
 namespace LocalModelChat.Tests;
@@ -208,6 +209,45 @@ internal static class Program
         Test("SmoothScroll tolerates AdjustOffset when idle", () =>
         {
             SmoothScroll.AdjustOffset(new ScrollViewer(), 42);
+        });
+
+        Console.WriteLine("Tools & guardrails");
+        var wsDir = Path.Combine(_temp, "workspace");
+        Directory.CreateDirectory(wsDir);
+        Test("WorkspaceGuard blocks traversal, absolute, sensitive, and executable writes", () =>
+        {
+            Throws(() => WorkspaceGuard.ResolvePath(wsDir, "../escape.txt"));
+            Throws(() => WorkspaceGuard.ResolvePath(wsDir, @"C:\Windows\System32\cmd.exe"));
+            Throws(() => WorkspaceGuard.ResolvePath(wsDir, @"\\server\share\a.txt"));
+            Throws(() => WorkspaceGuard.ResolvePath(wsDir, ".env", allowWrite: true));
+            Throws(() => WorkspaceGuard.ResolvePath(wsDir, "payload.exe", allowWrite: true));
+            Throws(() => WorkspaceGuard.ResolvePath(wsDir, "script.ps1", allowWrite: true));
+            var ok = WorkspaceGuard.ResolvePath(wsDir, "notes/hello.txt", allowWrite: true);
+            True(ok.StartsWith(wsDir, StringComparison.OrdinalIgnoreCase));
+        });
+        Test("WorkspaceGuard blocks private/loopback/non-http URLs", () =>
+        {
+            Throws(() => WorkspaceGuard.ValidatePublicUrl("file:///C:/Windows/win.ini"));
+            Throws(() => WorkspaceGuard.ValidatePublicUrl("http://127.0.0.1:8080/api"));
+            Throws(() => WorkspaceGuard.ValidatePublicUrl("http://localhost:1234/v1"));
+            Throws(() => WorkspaceGuard.ValidatePublicUrl("http://192.168.1.1/admin"));
+            Throws(() => WorkspaceGuard.ValidatePublicUrl("http://10.0.0.5/internal"));
+            Eq("example.com", WorkspaceGuard.ValidatePublicUrl("https://example.com/page").Host);
+        });
+        Test("ChatTools create, read, edit, list, and delete inside workspace", () =>
+        {
+            var cRes = ChatTools.ExecuteAsync(new ToolCall { Id = "1", Name = "create_file", Arguments = "{\"path\":\"sub/a.txt\",\"content\":\"hello world\"}" }, wsDir, (_, _) => true, CancellationToken.None).GetAwaiter().GetResult();
+            True(cRes.Ok);
+            var rRes = ChatTools.ExecuteAsync(new ToolCall { Id = "2", Name = "read_file", Arguments = "{\"path\":\"sub/a.txt\"}" }, wsDir, null, CancellationToken.None).GetAwaiter().GetResult();
+            True(rRes.Ok && rRes.Content.Contains("hello world"));
+            var eRes = ChatTools.ExecuteAsync(new ToolCall { Id = "3", Name = "edit_file", Arguments = "{\"path\":\"sub/a.txt\",\"target\":\"world\",\"replacement\":\"tools\"}" }, wsDir, (_, _) => true, CancellationToken.None).GetAwaiter().GetResult();
+            True(eRes.Ok);
+            var r2 = ChatTools.ExecuteAsync(new ToolCall { Id = "4", Name = "read_file", Arguments = "{\"path\":\"sub/a.txt\"}" }, wsDir, null, CancellationToken.None).GetAwaiter().GetResult();
+            True(r2.Content.Contains("hello tools"));
+            var lRes = ChatTools.ExecuteAsync(new ToolCall { Id = "5", Name = "list_files", Arguments = "{}" }, wsDir, null, CancellationToken.None).GetAwaiter().GetResult();
+            True(lRes.Ok && lRes.Content.Contains("sub/a.txt"));
+            var dRes = ChatTools.ExecuteAsync(new ToolCall { Id = "6", Name = "delete_file", Arguments = "{\"path\":\"sub/a.txt\"}" }, wsDir, (_, _) => true, CancellationToken.None).GetAwaiter().GetResult();
+            True(dRes.Ok && !File.Exists(Path.Combine(wsDir, "sub", "a.txt")));
         });
     }
 
