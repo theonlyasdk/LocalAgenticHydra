@@ -15,6 +15,7 @@ public sealed class CompletionMetrics
     public long? CompletionTokens { get; set; }
     public long? TotalTokens { get; set; }
     public long? CachedTokens { get; set; }
+    public string FinishReason { get; set; } = "";
 }
 
 public static class ChatClient
@@ -56,13 +57,15 @@ public static class ChatClient
     }
 
     public static async Task StreamAsync(ChatTarget target, string body, CompletionMetrics metrics,
-        Action<string> onChunk, List<ToolCall> toolCalls, CancellationToken ct, Action<string> onReasoning = null)
+        Action<string> onChunk, List<ToolCall> toolCalls, CancellationToken ct, Action<string> onReasoning = null,
+        Action<List<ToolCall>> onToolCallDelta = null)
     {
         var handler = new HttpClientHandler
         {
             UseProxy = !new Uri($"{target.Url}/chat/completions").IsLoopback
         };
-        using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(45) };
+        // Large tool results on local GPUs/CPUs can exceed 45s during prompt eval before headers arrive.
+        using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(180) };
         var key = !string.IsNullOrEmpty(target.Secret) ? SettingsStore.UnprotectSecret(target.Secret) : target.Key;
         if (!string.IsNullOrEmpty(key))
             http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", key);
@@ -87,18 +90,31 @@ public static class ChatClient
             throw new InvalidOperationException($"The inference server returned HTTP {(int)res.StatusCode}. {detail}".Trim());
         }
 
-        if (res.Content.Headers.ContentType?.MediaType != "text/event-stream")
+        if (!string.Equals(res.Content.Headers.ContentType?.MediaType, "text/event-stream", StringComparison.OrdinalIgnoreCase))
         {
             var txt = await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
             using var doc = JsonDocument.Parse(txt);
             ReadMetrics(doc.RootElement, metrics);
-            if (doc.RootElement.TryGetProperty("choices", out var ch) && ch.GetArrayLength() > 0 &&
-                ch[0].TryGetProperty("message", out var msg))
+            if (doc.RootElement.TryGetProperty("choices", out var ch) && ch.ValueKind == JsonValueKind.Array && ch.GetArrayLength() > 0)
             {
-                if (msg.TryGetProperty("content", out var c) && c.GetString() is { Length: > 0 } reply)
-                    onChunk(reply);
-                if (toolCalls != null && msg.TryGetProperty("tool_calls", out var tcs) && tcs.ValueKind == JsonValueKind.Array)
-                    ReadToolCalls(tcs, toolCalls);
+                var c0 = ch[0];
+                if (TryGetStr(c0, "finish_reason", out var frStr))
+                    metrics.FinishReason = frStr;
+                if (c0.TryGetProperty("message", out var msg) && msg.ValueKind == JsonValueKind.Object)
+                {
+                    if (onReasoning != null)
+                    {
+                        if (TryGetStr(msg, "reasoning_content", out var r1) && r1.Length > 0) onReasoning(r1);
+                        else if (TryGetStr(msg, "reasoning", out var r2) && r2.Length > 0) onReasoning(r2);
+                    }
+                    if (TryGetStr(msg, "content", out var reply) && reply.Length > 0)
+                        onChunk(reply);
+                    if (toolCalls != null && msg.TryGetProperty("tool_calls", out var tcs) && tcs.ValueKind == JsonValueKind.Array)
+                    {
+                        ReadToolCalls(tcs, toolCalls);
+                        onToolCallDelta?.Invoke(toolCalls);
+                    }
+                }
             }
             return;
         }
@@ -131,27 +147,34 @@ public static class ChatClient
 
             using var doc = JsonDocument.Parse(data);
             var root = doc.RootElement;
-            if (root.TryGetProperty("error", out var eo) && eo.TryGetProperty("message", out var em) && em.GetString() is { Length: > 0 } err)
+            if (root.TryGetProperty("error", out var eo) && eo.ValueKind == JsonValueKind.Object &&
+                TryGetStr(eo, "message", out var err) && err.Length > 0)
                 throw new InvalidOperationException(err);
             ReadMetrics(root, metrics);
-            if (root.TryGetProperty("choices", out var ch) && ch.GetArrayLength() > 0)
+            if (root.TryGetProperty("choices", out var ch) && ch.ValueKind == JsonValueKind.Array && ch.GetArrayLength() > 0)
             {
                 var c0 = ch[0];
-                if (c0.TryGetProperty("finish_reason", out var fr) && fr.ValueKind == JsonValueKind.String)
+                if (TryGetStr(c0, "finish_reason", out var frStr))
+                {
+                    metrics.FinishReason = frStr;
                     finished = true;
-                if (c0.TryGetProperty("delta", out var d))
+                }
+                if (c0.TryGetProperty("delta", out var d) && d.ValueKind == JsonValueKind.Object)
                 {
                     if (onReasoning != null)
                     {
-                        if (d.TryGetProperty("reasoning_content", out var rc) && rc.GetString() is { Length: > 0 } r1)
+                        if (TryGetStr(d, "reasoning_content", out var r1) && r1.Length > 0)
                             onReasoning(r1);
-                        else if (d.TryGetProperty("reasoning", out var rg) && rg.GetString() is { Length: > 0 } r2)
+                        else if (TryGetStr(d, "reasoning", out var r2) && r2.Length > 0)
                             onReasoning(r2);
                     }
-                    if (d.TryGetProperty("content", out var ctEl) && ctEl.GetString() is { Length: > 0 } piece)
+                    if (TryGetStr(d, "content", out var piece) && piece.Length > 0)
                         onChunk(piece);
                     if (toolCalls != null && d.TryGetProperty("tool_calls", out var tcs) && tcs.ValueKind == JsonValueKind.Array)
+                    {
                         ReadToolCalls(tcs, toolCalls);
+                        onToolCallDelta?.Invoke(toolCalls);
+                    }
                 }
             }
         }
@@ -177,20 +200,57 @@ public static class ChatClient
             .ToList();
     }
 
-    private static void ReadToolCalls(JsonElement arr, List<ToolCall> calls)
+    public static void ReadToolCalls(JsonElement arr, List<ToolCall> calls)
     {
         foreach (var el in arr.EnumerateArray())
         {
-            var idx = el.TryGetProperty("index", out var ix) && ix.TryGetInt32(out var n) ? n : calls.Count;
+            if (el.ValueKind != JsonValueKind.Object) continue;
+            var idStr = TryGetStr(el, "id", out var rawId) && rawId.Length > 0 ? rawId : null;
+            var hasFn = el.TryGetProperty("function", out var fn) && fn.ValueKind == JsonValueKind.Object;
+            var fnName = hasFn && TryGetStr(fn, "name", out var rawNm) ? rawNm : null;
+
+            int idx;
+            if (el.TryGetProperty("index", out var ix) && ix.ValueKind == JsonValueKind.Number && ix.TryGetInt32(out var n) && n >= 0)
+            {
+                idx = n;
+            }
+            else if (idStr != null)
+            {
+                idx = calls.FindIndex(c => c.Id == idStr);
+                if (idx < 0) idx = calls.Count;
+            }
+            else if (!string.IsNullOrEmpty(fnName) && calls.Count > 0 && !string.IsNullOrEmpty(calls[^1].Name))
+            {
+                idx = calls.Count;
+            }
+            else
+            {
+                idx = calls.Count > 0 ? calls.Count - 1 : 0;
+            }
+
             while (calls.Count <= idx) calls.Add(new ToolCall());
             var tc = calls[idx];
-            if (el.TryGetProperty("id", out var id) && id.GetString() is { Length: > 0 } idStr) tc.Id = idStr;
-            if (el.TryGetProperty("function", out var fn) && fn.ValueKind == JsonValueKind.Object)
+            if (idStr != null) tc.Id = idStr;
+            if (hasFn)
             {
-                if (fn.TryGetProperty("name", out var nm) && nm.GetString() is { Length: > 0 } nmStr) tc.Name += nmStr;
-                if (fn.TryGetProperty("arguments", out var ag) && ag.GetString() is { } agStr) tc.Arguments += agStr;
+                // Avoid doubling names when providers repeat the full function name on every delta chunk.
+                if (!string.IsNullOrEmpty(fnName) && !string.Equals(tc.Name, fnName, StringComparison.Ordinal))
+                    tc.Name += fnName;
+                if (fn.TryGetProperty("arguments", out var ag))
+                {
+                    if (ag.ValueKind == JsonValueKind.String) tc.Arguments += ag.GetString();
+                    else if (ag.ValueKind == JsonValueKind.Object) tc.Arguments += ag.GetRawText();
+                }
             }
         }
+    }
+
+    private static bool TryGetStr(JsonElement obj, string name, out string val)
+    {
+        val = "";
+        if (!obj.TryGetProperty(name, out var el) || el.ValueKind != JsonValueKind.String) return false;
+        val = el.GetString() ?? "";
+        return true;
     }
 
     private static void ReadMetrics(JsonElement pkt, CompletionMetrics m)

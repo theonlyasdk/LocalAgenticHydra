@@ -50,6 +50,7 @@ public static class Icons
                         new Rect(Num(el, "x"), Num(el, "y"), Num(el, "width"), Num(el, "height")),
                         Num(el, "rx"), Num(el, "rx")),
                     "polyline" => Geometry.Parse("M " + el.GetAttribute("points")),
+                    "polygon" => Geometry.Parse("M " + el.GetAttribute("points") + " Z"),
                     _ => null
                 };
                 if (part != null) group.Children.Add(part);
@@ -82,7 +83,7 @@ public static class Icons
         {
             Data = geo,
             Stroke = stroke,
-            StrokeThickness = 2,
+            StrokeThickness = 1.85,
             StrokeStartLineCap = PenLineCap.Round,
             StrokeEndLineCap = PenLineCap.Round,
             StrokeLineJoin = PenLineJoin.Round,
@@ -92,6 +93,38 @@ public static class Icons
             VerticalAlignment = VerticalAlignment.Center
         };
     }
+
+    public static System.Windows.Controls.StackPanel ButtonLabel(string iconName, string text, string iconHex, double size = 12, double gap = 5)
+    {
+        var sp = new System.Windows.Controls.StackPanel
+        {
+            Orientation = System.Windows.Controls.Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        sp.Children.Add(Create(iconName, size, iconHex));
+        sp.Children.Add(new System.Windows.Controls.TextBlock
+        {
+            Text = text,
+            Margin = new Thickness(gap, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        return sp;
+    }
+
+    public static System.Windows.Controls.Border Badge(string iconName, string iconHex, string bgHex, double boxSize = 30, double iconSize = 15, double radius = 8) => new()
+    {
+        Width = boxSize,
+        Height = boxSize,
+        CornerRadius = new CornerRadius(radius),
+        Background = MarkdownParser.GetBrush(bgHex),
+        VerticalAlignment = VerticalAlignment.Center,
+        Child = new System.Windows.Controls.Grid
+        {
+            Children = { Create(iconName, iconSize, iconHex) },
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        }
+    };
 
     private static double Num(XmlElement el, string attr)
     {

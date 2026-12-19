@@ -76,6 +76,11 @@ public static class SettingsStore
         res.SendShortcut = Str(nameof(AppSettings.SendShortcut), res.SendShortcut);
         res.ThinkingRandom = Bool(nameof(AppSettings.ThinkingRandom), res.ThinkingRandom);
         res.ThinkingPattern = Str(nameof(AppSettings.ThinkingPattern), res.ThinkingPattern);
+        res.ToolCallDensity = Str(nameof(AppSettings.ToolCallDensity), res.ToolCallDensity);
+        res.ToolPermissionMode = Str(nameof(AppSettings.ToolPermissionMode), res.ToolPermissionMode);
+        res.EnableShellTool = Bool(nameof(AppSettings.EnableShellTool), res.EnableShellTool);
+        res.ToolProfile = Str(nameof(AppSettings.ToolProfile), res.ToolProfile);
+        res.ShellTimeoutSeconds = Int(nameof(AppSettings.ShellTimeoutSeconds), res.ShellTimeoutSeconds);
         res.DefaultContext = Str(nameof(AppSettings.DefaultContext), res.DefaultContext);
         res.DefaultThreads = Str(nameof(AppSettings.DefaultThreads), res.DefaultThreads);
         res.DefaultBatch = Str(nameof(AppSettings.DefaultBatch), res.DefaultBatch);

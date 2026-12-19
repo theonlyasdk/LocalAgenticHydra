@@ -249,6 +249,491 @@ internal static class Program
             var dRes = ChatTools.ExecuteAsync(new ToolCall { Id = "6", Name = "delete_file", Arguments = "{\"path\":\"sub/a.txt\"}" }, wsDir, (_, _) => true, CancellationToken.None).GetAwaiter().GetResult();
             True(dRes.Ok && !File.Exists(Path.Combine(wsDir, "sub", "a.txt")));
         });
+        Test("SettingsStore persists ToolPermissionMode", () =>
+        {
+            var raw = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>("""{"ToolPermissionMode":"WorkspaceAuto"}""");
+            var m = SettingsStore.Merge(new AppSettings(), raw);
+            Eq("WorkspaceAuto", m.ToolPermissionMode);
+        });
+        Test("WorkspaceGuard blocks 0.x, CGNAT, and IPv6 ULA addresses", () =>
+        {
+            True(WorkspaceGuard.IsPrivateOrReserved(System.Net.IPAddress.Parse("0.1.2.3")));
+            True(WorkspaceGuard.IsPrivateOrReserved(System.Net.IPAddress.Parse("100.64.0.1")));
+            True(WorkspaceGuard.IsPrivateOrReserved(System.Net.IPAddress.Parse("fd00::1")));
+            True(!WorkspaceGuard.IsPrivateOrReserved(System.Net.IPAddress.Parse("8.8.8.8")));
+        });
+        Test("ChatClient.ReadToolCalls handles null index, object args, repeated names, and negative index", () =>
+        {
+            var calls = new List<ToolCall>();
+            using (var d1 = JsonDocument.Parse("""[{"index":null,"id":"c1","function":{"name":"web_search","arguments":{"query":"hello"}}}]"""))
+                ChatClient.ReadToolCalls(d1.RootElement, calls);
+            Eq(1, calls.Count);
+            Eq("c1", calls[0].Id);
+            Eq("web_search", calls[0].Name);
+            True(calls[0].Arguments.Contains("hello"));
+
+            using (var d2 = JsonDocument.Parse("""[{"index":-1,"id":"c1","function":{"name":"web_search","arguments":""}}]"""))
+                ChatClient.ReadToolCalls(d2.RootElement, calls);
+            Eq(1, calls.Count);
+            Eq("web_search", calls[0].Name);
+        });
+        Test("ChatClient.ReadToolCalls handles fragmented deltas without index", () =>
+        {
+            var calls = new List<ToolCall>();
+            using (var d1 = JsonDocument.Parse("""[{"id":"a1","function":{"name":"read_file","arguments":"{\"pa"}} ]"""))
+                ChatClient.ReadToolCalls(d1.RootElement, calls);
+            using (var d2 = JsonDocument.Parse("""[{"function":{"arguments":"th\":\"x.txt\"}"}}]"""))
+                ChatClient.ReadToolCalls(d2.RootElement, calls);
+            using (var d3 = JsonDocument.Parse("""[{"id":"a2","function":{"name":"list_files","arguments":"{}"}}]"""))
+                ChatClient.ReadToolCalls(d3.RootElement, calls);
+            Eq(2, calls.Count);
+            Eq("read_file", calls[0].Name);
+            Eq("{\"path\":\"x.txt\"}", calls[0].Arguments);
+            Eq("list_files", calls[1].Name);
+        });
+        Test("ChatTools handles CRLF/LF edits, rejects ambiguous targets, and reports invalid JSON", () =>
+        {
+            var crlf = Path.Combine(wsDir, "crlf.txt");
+            File.WriteAllText(crlf, "alpha\r\nbeta\r\ngamma\r\n");
+            var eOk = ChatTools.ExecuteAsync(new ToolCall { Id = "c1", Name = "edit_file", Arguments = JsonSerializer.Serialize(new { path = "crlf.txt", target = "alpha\nbeta", replacement = "alpha\nBETA" }) }, wsDir, null, CancellationToken.None, "WorkspaceAuto").GetAwaiter().GetResult();
+            True(eOk.Ok && File.ReadAllText(crlf).Contains("alpha\r\nBETA\r\n"));
+
+            var dup = Path.Combine(wsDir, "dup.txt");
+            File.WriteAllText(dup, "same\nmid\nsame\n");
+            var eDup = ChatTools.ExecuteAsync(new ToolCall { Id = "c2", Name = "edit_file", Arguments = JsonSerializer.Serialize(new { path = "dup.txt", target = "same", replacement = "diff" }) }, wsDir, null, CancellationToken.None, "WorkspaceAuto").GetAwaiter().GetResult();
+            True(!eDup.Ok && eDup.Content.Contains("multiple locations", StringComparison.OrdinalIgnoreCase));
+
+            var badJson = ChatTools.ExecuteAsync(new ToolCall { Id = "c3", Name = "create_file", Arguments = "{\"path\":\"a.txt\",\"content\":\"cut off" }, wsDir, null, CancellationToken.None, "WorkspaceAuto").GetAwaiter().GetResult();
+            True(!badJson.Ok && badJson.Content.Contains("invalid JSON", StringComparison.OrdinalIgnoreCase));
+        });
+        Test("ChatTools ListFiles skips .git, node_modules, bin, obj", () =>
+        {
+            var listWs = Path.Combine(_temp, "listws");
+            Directory.CreateDirectory(Path.Combine(listWs, ".git", "objects"));
+            Directory.CreateDirectory(Path.Combine(listWs, "node_modules", "pkg"));
+            Directory.CreateDirectory(Path.Combine(listWs, "bin", "Debug"));
+            Directory.CreateDirectory(Path.Combine(listWs, "obj", "Debug"));
+            Directory.CreateDirectory(Path.Combine(listWs, "src"));
+            File.WriteAllText(Path.Combine(listWs, ".git", "objects", "x"), "1");
+            File.WriteAllText(Path.Combine(listWs, "node_modules", "pkg", "index.js"), "1");
+            File.WriteAllText(Path.Combine(listWs, "src", "main.cs"), "1");
+            var res = ChatTools.ExecuteAsync(new ToolCall { Id = "l1", Name = "list_files", Arguments = "{}" }, listWs, null, CancellationToken.None).GetAwaiter().GetResult();
+            True(res.Ok);
+            True(res.Content.Contains("src/main.cs"));
+            True(!res.Content.Contains(".git"));
+            True(!res.Content.Contains("node_modules"));
+            True(!res.Content.Contains("bin/"));
+            True(!res.Content.Contains("obj/"));
+        });
+        Test("ChatTools ReadOnly blocks write and download tools", () =>
+        {
+            var r1 = ChatTools.ExecuteAsync(
+                new ToolCall { Id = "ro1", Name = "create_file", Arguments = "{\"path\":\"x.txt\",\"content\":\"hi\"}" },
+                wsDir, (_, _) => true, CancellationToken.None, "ReadOnly").GetAwaiter().GetResult();
+            True(!r1.Ok && r1.Content.Contains("Read Only", StringComparison.OrdinalIgnoreCase));
+
+            var r2 = ChatTools.ExecuteAsync(
+                new ToolCall { Id = "ro2", Name = "download_url", Arguments = "{\"url\":\"https://example.com/a.txt\",\"path\":\"a.txt\"}" },
+                wsDir, (_, _) => true, CancellationToken.None, "ReadOnly").GetAwaiter().GetResult();
+            True(!r2.Ok && r2.Content.Contains("Read Only", StringComparison.OrdinalIgnoreCase));
+        });
+        Test("ChatStreamingController strips tool and thought fences and extracts Windows partial paths", () =>
+        {
+            var stripped = LocalModelChat.Ui.Chat.ChatStreamingController.StripToolAndThoughtFences(
+                "Intro\n```tool\n{\"id\":\"1\"}\n```\n```thought\n{\"id\":\"t1\",\"text\":\"hi\"}\n```\nFinal answer");
+            True(stripped.Contains("Intro") && stripped.Contains("Final answer"));
+            True(!stripped.Contains("```tool") && !stripped.Contains("```thought"));
+
+            var p = LocalModelChat.Ui.Chat.ChatStreamingController.ExtractPartialArg("{\"path\":\"C:\\\\Users\\\\Me\\\\notes.txt");
+            Eq(@"C:\Users\Me\notes.txt", p);
+        });
+        Test("ChatStreamingController ApplyFinalToolPayloads replaces both tool and thought cards", () =>
+        {
+            var map = new System.Collections.Concurrent.ConcurrentDictionary<string, string>();
+            map["c1"] = "{\"id\":\"c1\",\"name\":\"read_file\",\"status\":\"ok\",\"detail\":\"12 lines\"}";
+            map["t1"] = "{\"id\":\"t1\",\"status\":\"done\",\"seconds\":1.2,\"text\":\"checked\"}";
+            var src = "```tool\n{\"id\":\"c1\",\"status\":\"running\"}\n```\n```thought\n{\"id\":\"t1\",\"status\":\"thinking\"}\n```";
+            var outMd = LocalModelChat.Ui.Chat.ChatStreamingController.ApplyFinalToolPayloads(src, map);
+            True(outMd.Contains("\"status\":\"ok\"") && outMd.Contains("\"status\":\"done\""));
+            True(!outMd.Contains("\"running\"") && !outMd.Contains("\"thinking\""));
+        });
+        Test("ToolProgressHub and ThoughtProgressHub retain latest snapshots for late subscribers", () =>
+        {
+            ToolProgressHub.Clear();
+            ThoughtProgressHub.Clear();
+            ToolProgressHub.Report("cid", 0.5, "Halfway", "a.txt");
+            ToolProgressHub.Complete("cid", true, "Done ok");
+            True(ToolProgressHub.TryGetLatest("cid", out var ts) && ts.DoneOk == true && ts.Arg == "a.txt" && ts.Detail == "Done ok");
+            ThoughtProgressHub.Report("tid", 2.5, "reasoning", true);
+            True(ThoughtProgressHub.TryGetLatest("tid", out var th) && th.Done && th.Text == "reasoning");
+            ToolProgressHub.Clear();
+            ThoughtProgressHub.Clear();
+        });
+        Test("UpdateTail preserves committedBlocks with consecutive tool cards", () =>
+        {
+            var doc = MessageRenderer.BuildDocument("");
+            var cLen = 0;
+            var cBlk = 0;
+            var s1 = "```tool\n{\"id\":\"1\",\"name\":\"read_file\",\"arg\":\"a\",\"status\":\"ok\"}\n```\n";
+            MessageRenderer.UpdateTail(doc, s1, ref cLen, ref cBlk);
+            Eq(cBlk, doc.Blocks.Count);
+            var s2 = s1 + "```tool\n{\"id\":\"2\",\"name\":\"read_file\",\"arg\":\"b\",\"status\":\"ok\"}\n```\n\nNext paragraph";
+            MessageRenderer.UpdateTail(doc, s2, ref cLen, ref cBlk);
+            Eq(cBlk, doc.Blocks.Count - 1);
+        });
+        Test("SummarizeToolArg preserves path on truncated JSON and BuildDocument drops blank lines around cards", () =>
+        {
+            var tc = new ToolCall { Name = "create_file", Arguments = "{\"path\":\"homepage.html\",\"content\":\"<!DOCTYPE html>..." };
+            Eq("homepage.html", LocalModelChat.Ui.Chat.ChatStreamingController.SummarizeToolArg(tc));
+
+            var doc = MessageRenderer.BuildDocument("\n```tool\n{\"id\":\"1\",\"name\":\"list_files\",\"status\":\"ok\"}\n```\n\n```tool\n{\"id\":\"2\",\"name\":\"create_file\",\"arg\":\"homepage.html\",\"status\":\"ok\"}\n```\n\n");
+            Eq(2, doc.Blocks.Count);
+            True(doc.Blocks.All(b => b is System.Windows.Documents.BlockUIContainer));
+        });
+        Test("ExtractPartialContent decodes streamed JSON content and stops cleanly on incomplete escapes", () =>
+        {
+            var raw = "{\"path\":\"index.html\",\"content\":\"<h1>Hi</h1>\\n<p>\\\"Yo\\\"</p>\\u0021\\";
+            Eq("<h1>Hi</h1>\n<p>\"Yo\"</p>!", LocalModelChat.Ui.Chat.ChatStreamingController.ExtractPartialContent(raw, "content"));
+
+            var editRaw = "{\"path\":\"a.txt\",\"target\":\"x\",\"replacement\":\"line1\\nline2\"}";
+            Eq("line1\nline2", LocalModelChat.Ui.Chat.ChatStreamingController.ExtractPartialContent(editRaw, "replacement"));
+        });
+        Test("ToolPreviewHub retains latest preview snapshot for late subscribers", () =>
+        {
+            ToolPreviewHub.Clear();
+            ToolPreviewHub.Report("p1", "<html>\n</html>", 14, 2, false);
+            True(ToolPreviewHub.TryGetLatest("p1", out var snap) && !snap.Done && snap.LineCount == 2 && snap.TotalChars == 14);
+            ToolPreviewHub.Clear();
+        });
+        Test("ChatTools repairs unescaped quotes/newlines in completed create_file JSON and rejects truncated ones", () =>
+        {
+            var broken = "{\"path\":\"page.html\",\"content\":\"<div class=\"card\">\nhello\\nworld</div>\"}";
+            True(ChatTools.TryRepairCreateFileArgs(broken, out var rPath, out var rContent));
+            Eq("page.html", rPath);
+            Eq("<div class=\"card\">\nhello\nworld</div>", rContent);
+
+            var truncated = "{\"path\":\"page.html\",\"content\":\"<html><body>cut off";
+            True(!ChatTools.TryRepairCreateFileArgs(truncated, out _, out _));
+
+            var res = ChatTools.ExecuteAsync(new ToolCall { Id = "rp1", Name = "create_file", Arguments = broken },
+                wsDir, null, CancellationToken.None, "WorkspaceAuto").GetAwaiter().GetResult();
+            True(res.Ok && File.ReadAllText(Path.Combine(wsDir, "page.html")).Contains("<div class=\"card\">"));
+
+            var noRepair = ChatTools.ExecuteAsync(new ToolCall { Id = "rp2", Name = "create_file", Arguments = broken.Replace("page.html", "page2.html") },
+                wsDir, null, CancellationToken.None, "WorkspaceAuto", allowJsonRepair: false).GetAwaiter().GetResult();
+            True(!noRepair.Ok);
+        });
+        Test("ChatTools append_file creates, appends, and is blocked in ReadOnly", () =>
+        {
+            var f = Path.Combine(wsDir, "chunked.html");
+            var r1 = ChatTools.ExecuteAsync(new ToolCall { Id = "ap1", Name = "append_file", Arguments = "{\"path\":\"chunked.html\",\"content\":\"<html>\"}" },
+                wsDir, null, CancellationToken.None, "WorkspaceAuto").GetAwaiter().GetResult();
+            True(r1.Ok && File.ReadAllText(f) == "<html>");
+
+            var r2 = ChatTools.ExecuteAsync(new ToolCall { Id = "ap2", Name = "append_file", Arguments = "{\"file_path\":\"chunked.html\",\"text\":\"<body>hi</body></html>\"}" },
+                wsDir, null, CancellationToken.None, "WorkspaceAuto").GetAwaiter().GetResult();
+            True(r2.Ok && File.ReadAllText(f) == "<html><body>hi</body></html>");
+
+            var blocked = ChatTools.ExecuteAsync(new ToolCall { Id = "ap3", Name = "append_file", Arguments = "{\"path\":\"chunked.html\",\"content\":\"!\"}" },
+                wsDir, null, CancellationToken.None, "ReadOnly").GetAwaiter().GetResult();
+            True(!blocked.Ok && blocked.Content.Contains("Read Only"));
+        });
+        Test("ChatTools edit_file resists dumb-model mistakes (line prefixes, indent drift, aliases, line ranges, diagnostics)", () =>
+        {
+            var rel = "resilient.html";
+            var full = Path.Combine(wsDir, rel);
+            File.WriteAllText(full, "<div>\n    <p>alpha</p>\n    <p>beta</p>\n    <p>alpha</p>\n</div>\n", new UTF8Encoding(false));
+
+            // 1. Multiple matches report exact line numbers.
+            var dup = ChatTools.ExecuteAsync(new ToolCall
+            {
+                Id = "ed1", Name = "edit_file",
+                Arguments = JsonSerializer.Serialize(new { path = rel, target = "<p>alpha</p>", replacement = "<p>gamma</p>" })
+            }, wsDir, null, CancellationToken.None, "WorkspaceAuto").GetAwaiter().GetResult();
+            True(!dup.Ok && dup.Content.Contains("2") && dup.Content.Contains("4"));
+
+            // 2. start_line/end_line narrows duplicate match and strips accidental 'N: ' prefixes.
+            var narrowed = ChatTools.ExecuteAsync(new ToolCall
+            {
+                Id = "ed2", Name = "edit_file",
+                Arguments = JsonSerializer.Serialize(new { file_path = rel, old_text = "4: <p>alpha</p>", new_text = "<p>FOUR</p>", start_line = 4, end_line = 4 })
+            }, wsDir, null, CancellationToken.None, "WorkspaceAuto").GetAwaiter().GetResult();
+            True(narrowed.Ok, narrowed.Content);
+            True(File.ReadAllText(full).Contains("    <p>FOUR</p>"));
+            True(File.ReadAllText(full).Contains("    <p>alpha</p>"));
+
+            // 3. Direct line-range replacement without target.
+            var byLine = ChatTools.ExecuteAsync(new ToolCall
+            {
+                Id = "ed3", Name = "edit_file",
+                Arguments = JsonSerializer.Serialize(new { path = rel, start_line = 3, end_line = 3, replacement = "    <p>BETA2</p>" })
+            }, wsDir, null, CancellationToken.None, "WorkspaceAuto").GetAwaiter().GetResult();
+            True(byLine.Ok && File.ReadAllText(full).Contains("    <p>BETA2</p>"));
+
+            // 4. Trimmed-line match with indentation drift + re-indent.
+            var drift = ChatTools.ExecuteAsync(new ToolCall
+            {
+                Id = "ed4", Name = "edit_file",
+                Arguments = JsonSerializer.Serialize(new { path = rel, target = "<p>BETA2</p>", replacement = "<p>BETA3</p>" })
+            }, wsDir, null, CancellationToken.None, "WorkspaceAuto").GetAwaiter().GetResult();
+            True(drift.Ok && File.ReadAllText(full).Contains("    <p>BETA3</p>"));
+
+            // 5. replace_all replaces every occurrence.
+            var all = ChatTools.ExecuteAsync(new ToolCall
+            {
+                Id = "ed5", Name = "edit_file",
+                Arguments = JsonSerializer.Serialize(new { path = rel, target = "p>", replacement = "span>", replace_all = true })
+            }, wsDir, null, CancellationToken.None, "WorkspaceAuto").GetAwaiter().GetResult();
+            True(all.Ok && !File.ReadAllText(full).Contains("<p>") && File.ReadAllText(full).Contains("<span>BETA3</span>"));
+
+            // 6. Not found returns closest matching lines.
+            var miss = ChatTools.ExecuteAsync(new ToolCall
+            {
+                Id = "ed6", Name = "edit_file",
+                Arguments = JsonSerializer.Serialize(new { path = rel, target = "<span>BETA999</span>", replacement = "x" })
+            }, wsDir, null, CancellationToken.None, "WorkspaceAuto").GetAwaiter().GetResult();
+            True(!miss.Ok && miss.Content.Contains("Closest lines") && miss.Content.Contains("3:"));
+
+            // 7. Unescaped quotes repair in completed edit_file JSON.
+            var brokenEdit = "{\"path\":\"resilient.html\",\"target\":\"<span>BETA3</span>\",\"replacement\":\"<span class=\"hi\">BETA4</span>\"}";
+            True(ChatTools.TryRepairEditFileArgs(brokenEdit, out var ep, out var et, out var er, out _, out _));
+            Eq("resilient.html", ep);
+            Eq("<span>BETA3</span>", et);
+            Eq("<span class=\"hi\">BETA4</span>", er);
+            var repOk = ChatTools.ExecuteAsync(new ToolCall { Id = "ed7", Name = "edit_file", Arguments = brokenEdit },
+                wsDir, null, CancellationToken.None, "WorkspaceAuto").GetAwaiter().GetResult();
+            True(repOk.Ok && File.ReadAllText(full).Contains("<span class=\"hi\">BETA4</span>"));
+        });
+        Test("SummarizeToolResult lists multiple entries for list_files", () =>
+        {
+            var s = LocalModelChat.Ui.Chat.ChatStreamingController.SummarizeToolResult(
+                new ToolResult("l1", "list_files", "index.html\nstyles.css", true));
+            True(s.Contains("index.html") && s.Contains("styles.css") && s.Contains("2 items"), s);
+        });
+        Test("SearchTools grep_search and glob_files locate matches and skip build dirs", () =>
+        {
+            var sws = Path.Combine(_temp, "searchws");
+            Directory.CreateDirectory(Path.Combine(sws, "src"));
+            Directory.CreateDirectory(Path.Combine(sws, "node_modules"));
+            File.WriteAllText(Path.Combine(sws, "src", "app.html"), "<header>HelloWorld</header>\n<footer>bye</footer>");
+            File.WriteAllText(Path.Combine(sws, "src", "style.css"), ".card { color: red; }");
+            File.WriteAllText(Path.Combine(sws, "node_modules", "skip.html"), "HelloWorld");
+
+            var g = SearchTools.GrepSearch(sws, "HelloWorld", ".", "*.html", false, false, false);
+            True(g.Contains("src/app.html:1:") && !g.Contains("node_modules"), g);
+
+            var gl = SearchTools.GlobFiles(sws, "**/*.css", ".", false);
+            True(gl.Contains("src/style.css") && !gl.Contains("app.html"), gl);
+        });
+        Test("OutlineTool extracts HTML, C#, and Markdown symbols with line numbers", () =>
+        {
+            var ows = Path.Combine(_temp, "outlinews");
+            Directory.CreateDirectory(ows);
+            File.WriteAllText(Path.Combine(ows, "p.html"), "<header id=\"top\">\n</header>\n<script>\n</script>\n");
+            File.WriteAllText(Path.Combine(ows, "doc.md"), "# Intro\nText\n## Details\n");
+            var ho = OutlineTool.GetFileOutline(ows, "p.html", false);
+            True(ho.Contains("1: <header#top>") && ho.Contains("3: <script>"), ho);
+            var mo = OutlineTool.GetFileOutline(ows, "doc.md", false);
+            True(mo.Contains("1: # Intro") && mo.Contains("3: ## Details"), mo);
+        });
+        Test("FileCheckpointStore captures, reverts, and detects external edits", () =>
+        {
+            var cws = Path.Combine(_temp, "chkws");
+            Directory.CreateDirectory(cws);
+            FileCheckpointStore.BackupDir = Path.Combine(_temp, "chkbak");
+            FileCheckpointStore.ClearAll();
+
+            var r1 = ChatTools.ExecuteAsync(new ToolCall { Id = "k1", Name = "create_file", Arguments = "{\"path\":\"a.txt\",\"content\":\"v1\"}" },
+                cws, null, CancellationToken.None, "WorkspaceAuto", turnId: "t1").GetAwaiter().GetResult();
+            True(r1.Ok && !string.IsNullOrEmpty(r1.CheckpointId));
+
+            var r2 = ChatTools.ExecuteAsync(new ToolCall { Id = "k2", Name = "edit_file", Arguments = "{\"path\":\"a.txt\",\"target\":\"v1\",\"replacement\":\"v2\"}" },
+                cws, null, CancellationToken.None, "WorkspaceAuto", turnId: "t2").GetAwaiter().GetResult();
+            True(r2.Ok && !string.IsNullOrEmpty(r2.CheckpointId) && r2.Diff != null && r2.Diff.Contains("-   1  v1") && r2.Diff.Contains("+   1  v2"));
+
+            var (rvOk, _) = FileCheckpointStore.Revert(r2.CheckpointId);
+            True(rvOk && File.ReadAllText(Path.Combine(cws, "a.txt")) == "v1");
+
+            // External edit causes conflict protection on revert.
+            File.WriteAllText(Path.Combine(cws, "a.txt"), "external");
+            var (confOk, confMsg) = FileCheckpointStore.Revert(r1.CheckpointId);
+            True(!confOk && confMsg.Contains("externally"));
+        });
+        Test("ChatTools move_rename_file moves and reverts, run_command obeys gating", () =>
+        {
+            var mws = Path.Combine(_temp, "movews");
+            Directory.CreateDirectory(mws);
+            File.WriteAllText(Path.Combine(mws, "old.txt"), "data");
+            var mv = ChatTools.ExecuteAsync(new ToolCall { Id = "m1", Name = "move_rename_file", Arguments = "{\"source\":\"old.txt\",\"destination\":\"new.txt\"}" },
+                mws, null, CancellationToken.None, "WorkspaceAuto", turnId: "tm").GetAwaiter().GetResult();
+            True(mv.Ok && File.Exists(Path.Combine(mws, "new.txt")) && !File.Exists(Path.Combine(mws, "old.txt")));
+            var (back, _) = FileCheckpointStore.Revert(mv.CheckpointId);
+            True(back && File.Exists(Path.Combine(mws, "old.txt")));
+
+            var disabled = ChatTools.ExecuteAsync(new ToolCall { Id = "sh1", Name = "run_command", Arguments = "{\"command\":\"echo hi\"}" },
+                mws, (_, _) => true, CancellationToken.None, "Turbo", allowShell: false).GetAwaiter().GetResult();
+            True(!disabled.Ok && disabled.Content.Contains("disabled"));
+
+            var okShell = ChatTools.ExecuteAsync(new ToolCall { Id = "sh2", Name = "run_command", Arguments = "{\"command\":\"Write-Output 'ok123'\"}" },
+                mws, (_, _) => true, CancellationToken.None, "Turbo", allowShell: true).GetAwaiter().GetResult();
+            True(okShell.Ok && okShell.Content.Contains("ok123"), okShell.Content);
+        });
+        Test("DiffBuilder generates compact unified diffs", () =>
+        {
+            var d = DiffBuilder.BuildUnifiedDiff("a\nb\nc\nd\n", "a\nB\nc\nd\n");
+            True(d.Contains("@@") && d.Contains("-   2  b") && d.Contains("+   2  B"), d);
+        });
+        Test("ToolCallFallbackParser extracts XML and JSON tool calls cleanly", () =>
+        {
+            var xml = "Thinking out loud\n<tool_call>{\"name\":\"list_files\",\"arguments\":{\"path\":\".\"}}</tool_call>\nDone";
+            var calls = ToolCallFallbackParser.ExtractLeakedToolCalls(xml, out var clean);
+            Eq(1, calls.Count);
+            Eq("list_files", calls[0].Name);
+            True(!clean.Contains("<tool_call>") && clean.Contains("Thinking out loud"));
+
+            var prose = ToolCallFallbackParser.ExtractLeakedToolCalls("Just regular markdown text.", out _);
+            Eq(0, prose.Count);
+        });
+        Test("ToolSchemas BuildAll honors Basic, Coding, Full profiles and allowShell", () =>
+        {
+            var basic = ToolSchemas.BuildAll("Basic", false).Count;
+            var coding = ToolSchemas.BuildAll("Coding", false).Count;
+            var full = ToolSchemas.BuildAll("Full", false).Count;
+            var fullShell = ToolSchemas.BuildAll("Full", true).Count;
+            True(basic < coding && coding < full && fullShell == full + 1);
+        });
+        Test("ChatLifecycleController forks, regenerates, edits, and searches turns", () =>
+        {
+            var conv = new Conversation
+            {
+                Title = "Main",
+                Messages =
+                [
+                    new() { Role = "user", Content = "First question" },
+                    new() { Role = "assistant", Content = "First answer alpha" },
+                    new() { Role = "user", Content = "Second question" },
+                    new() { Role = "assistant", Content = "Second answer beta", Reasoning = "deep thought" }
+                ]
+            };
+            var hits = LocalModelChat.Ui.Chat.ChatLifecycleController.FindMatchingTurnIndices(conv, "deep thought");
+            Eq(1, hits.Count);
+            Eq(3, hits[0]);
+
+            var fork = LocalModelChat.Ui.Chat.ChatLifecycleController.ForkFromTurn(conv, 1);
+            Eq(2, fork.Messages.Count);
+            True(fork.Title.Contains("branch"));
+
+            True(LocalModelChat.Ui.Chat.ChatLifecycleController.PrepareRegenerate(fork, 1));
+            Eq(1, fork.Messages.Count);
+
+            True(LocalModelChat.Ui.Chat.ChatLifecycleController.PrepareEditUserTurn(fork, 0, "Edited question"));
+            Eq("Edited question", fork.Messages[0].Content);
+        });
+        Test("ChatStore HTML export, ChatUsage tool rollups, and new settings persistence", () =>
+        {
+            var conv = new Conversation
+            {
+                Title = "Test <Chat>",
+                Messages =
+                [
+                    new() { Role = "user", Content = "hi" },
+                    new() { Role = "assistant", Content = "<b>hello</b>", Reasoning = "plan", ThoughtSeconds = 1.2, TokensPerSecond = 40, ElapsedSeconds = 2,
+                        ToolStats = new TurnToolStats { Total = 3, Ok = 2, Failed = 1, FilesCreated = 1, FilesEdited = 1 } }
+                ]
+            };
+            var html = ChatStore.ToHtmlExport(conv);
+            True(html.Contains("&lt;Chat&gt;") && html.Contains("&lt;b&gt;hello&lt;/b&gt;") && html.Contains("<details>"));
+
+            var roll = ChatUsage.Compute(conv);
+            Eq(3, roll.ToolCalls);
+            Eq(1, roll.ToolFailed);
+            Eq(1, roll.FilesCreated);
+            Eq(1, roll.FilesEdited);
+
+            var cfg = new AppSettings { EnableShellTool = true, ToolProfile = "Coding", ShellTimeoutSeconds = 45 };
+            var tmp = Path.Combine(_temp, "settings30.json");
+            SettingsStore.Save(cfg, tmp);
+            var (loaded, _) = SettingsStore.Load(tmp);
+            True(loaded.EnableShellTool && loaded.ToolProfile == "Coding" && loaded.ShellTimeoutSeconds == 45);
+        });
+
+        Console.WriteLine("Streaming Markdown, SystemPromptBuilder & FileValidator");
+        Test("StreamingMarkdownSanitizer closes unclosed inline tokens cleanly", () =>
+        {
+            Eq("Hello **world**", StreamingMarkdownSanitizer.Sanitize("Hello **world"));
+            Eq("Run `npm test`", StreamingMarkdownSanitizer.Sanitize("Run `npm test"));
+            Eq("See Docs", StreamingMarkdownSanitizer.Sanitize("See [Docs](https://exa"));
+            Eq("snake_case_var", StreamingMarkdownSanitizer.Sanitize("snake_case_var"));
+            Eq("", StreamingMarkdownSanitizer.Sanitize("``"));
+            Eq("Hello ", StreamingMarkdownSanitizer.Sanitize("Hello **"));
+            True(StreamingMarkdownSanitizer.Sanitize("* list item").StartsWith("* list item"));
+        });
+        Test("SystemPromptBuilder respects profile, permission mode, shell toggle, and AGENTS.md", () =>
+        {
+            var ws = Path.Combine(_temp, "sys_ws");
+            Directory.CreateDirectory(ws);
+            File.WriteAllText(Path.Combine(ws, "AGENTS.md"), "Always prefer dark themes.");
+            File.WriteAllText(Path.Combine(ws, "index.html"), "<html></html>");
+
+            var basic = SystemPromptBuilder.Build(true, "Basic", false, "ReadOnly", ws, 4096, 32768, "Be concise.", "Focus on UI.", ["User prefers C#"]);
+            True(basic.Text.Contains("PowerShell 5.1"));
+            True(basic.Text.Contains("ReadOnly"));
+            True(!basic.Text.Contains("grep_search"));
+            True(!basic.Text.Contains("run_command executes"));
+            True(basic.LoadedAgentsFile && basic.AgentsFileName == "AGENTS.md");
+            True(basic.Text.Contains("Always prefer dark themes."));
+            True(basic.Text.Contains("index.html"));
+            True(basic.Text.Contains("User prefers C#"));
+
+            var full = SystemPromptBuilder.Build(true, "Full", true, "Turbo", ws, 8192);
+            True(full.Text.Contains("grep_search") && full.Text.Contains("run_command"));
+        });
+        Test("FileValidator catches invalid JSON, HTML tag mismatch, and brace mismatch", () =>
+        {
+            True(FileValidator.Validate("a.json", "{\"ok\":true}") == null);
+            True(FileValidator.Validate("a.json", "{bad") != null);
+            True(FileValidator.Validate("a.html", "<div><span>hi</span></div>") == null);
+            True(FileValidator.Validate("a.html", "<div><span>hi</div>")?.Contains("span") == true);
+            True(FileValidator.Validate("a.js", "function f() { return 1; }") == null);
+            True(FileValidator.Validate("a.js", "function f() { return 1;")?.Contains("unclosed") == true);
+        });
+        Test("MarkdownParser parses callout boxes and GFM task items", () =>
+        {
+            var blocks = MarkdownParser.ParseBlocks("> [!WARNING]\n> Watch out!\n\n- [x] Done\n- [ ] Todo");
+            True(blocks.Count >= 2);
+            True(blocks[0] is System.Windows.Documents.BlockUIContainer);
+            True(blocks[1] is System.Windows.Documents.List);
+        });
+        Test("ChatVirtualizer EstimateHeight accounts for fences and tools", () =>
+        {
+            var plain = new ChatTurn { Content = "hello world" };
+            var rich = new ChatTurn { Content = "```tool\n{\"id\":\"1\"}\n```\n```html\n<div>hi</div>\n```", Reasoning = "thinking..." };
+            True(ChatVirtualizer.EstimateHeight(rich) > ChatVirtualizer.EstimateHeight(plain) + 80);
+        });
+        Test("MessageQueue isolates conversations and supports FIFO, MoveToFront, Edit, Delete", () =>
+        {
+            var mq = new MessageQueue();
+            Eq(0, mq.Count("c1"));
+            True(mq.Enqueue("c1", "   ") == null);
+            var a = mq.Enqueue("c1", "first");
+            var b = mq.Enqueue("c1", "second");
+            var c = mq.Enqueue("c2", "other", "ctx", "a.txt");
+            Eq(2, mq.Count("c1"));
+            Eq(1, mq.Count("c2"));
+            True(mq.MoveToFront("c1", b.Id));
+            True(mq.ReplaceText("c1", b.Id, "second edited"));
+            var d1 = mq.Dequeue("c1");
+            Eq("second edited", d1.Text);
+            var d2 = mq.TakeById("c1", a.Id);
+            Eq("first", d2.Text);
+            Eq(0, mq.Count("c1"));
+            var dc = mq.Dequeue("c2");
+            Eq("ctx", dc.HiddenContext);
+            Eq("a.txt", dc.DisplayNote);
+            mq.Enqueue("c3", "drop me");
+            mq.Clear("c3");
+            Eq(0, mq.Count("c3"));
+        });
     }
 
     private static void Test(string name, Action body)

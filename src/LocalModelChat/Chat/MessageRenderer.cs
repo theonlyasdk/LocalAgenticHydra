@@ -1,4 +1,4 @@
-// Builds selectable WPF message controls and performs incremental Markdown tail updates.
+// Builds selectable WPF message controls and performs smooth, low-flicker Markdown tail updates.
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -10,31 +10,34 @@ namespace LocalModelChat.Chat;
 
 public static class MessageRenderer
 {
+    public const double ReadableMaxWidth = 780.0;
     private static ControlTemplate _rtbTemplate;
 
-    public static FlowDocument BuildDocument(string md)
+    public static FlowDocument BuildDocument(string md, bool streaming = false)
     {
         var doc = new FlowDocument
         {
             PagePadding = new Thickness(0),
             FontFamily = MarkdownParser.DefaultUiFont,
-            FontSize = 14,
+            FontSize = MarkdownParser.MessageFontSize,
+            LineHeight = MarkdownParser.MessageFontSize * 1.48,
             Foreground = MarkdownParser.GetBrush("#ECF2FA")
         };
         if (string.IsNullOrEmpty(md)) return doc;
-        var blocks = MarkdownParser.ParseBlocks(md);
+        var src = streaming ? StreamingMarkdownSanitizer.Sanitize(md) : md;
+        var blocks = MarkdownParser.ParseBlocks(src);
         if (blocks.Count > 0)
         {
             doc.Blocks.AddRange(blocks);
-            TrimOuterMargins(doc);
+            TrimOuterMargins(doc, group: !streaming);
         }
         return doc;
     }
 
-    public static void TrimOuterMargins(FlowDocument doc)
+    public static void TrimOuterMargins(FlowDocument doc, bool group = true)
     {
         if (doc.Blocks.Count == 0) return;
-        MarkdownParser.ConjoinToolCards(doc.Blocks);
+        MarkdownParser.ConjoinToolCards(doc.Blocks, group);
         var first = doc.Blocks.FirstBlock;
         if (first is Paragraph or List or Table)
             first.Margin = new Thickness(first.Margin.Left, 0, first.Margin.Right, first.Margin.Bottom);
@@ -46,9 +49,9 @@ public static class MessageRenderer
             fe.Margin = new Thickness(fe.Margin.Left, fe.Margin.Top, fe.Margin.Right, 0);
     }
 
-    public static FrameworkElement CreateMessageControl(string content, bool plainText)
+    public static FrameworkElement CreateMessageControl(string content, bool plainText, bool streaming = false)
     {
-        if (plainText || !MarkdownParser.HasMarkdown(content))
+        if (plainText && !streaming)
         {
             var tb = new TextBox
             {
@@ -57,7 +60,7 @@ public static class MessageRenderer
                 BorderThickness = new Thickness(0),
                 Padding = new Thickness(0),
                 Foreground = MarkdownParser.GetBrush("#ECF2FA"),
-                FontSize = 14,
+                FontSize = MarkdownParser.MessageFontSize,
                 TextWrapping = TextWrapping.Wrap,
                 VerticalContentAlignment = VerticalAlignment.Top,
                 IsReadOnly = true,
@@ -77,20 +80,22 @@ public static class MessageRenderer
             BorderThickness = new Thickness(0),
             Padding = new Thickness(0),
             Foreground = MarkdownParser.GetBrush("#ECF2FA"),
-            FontSize = 14,
+            FontSize = MarkdownParser.MessageFontSize,
             IsReadOnly = true,
             IsUndoEnabled = false,
             IsDocumentEnabled = true,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            MaxWidth = MarkdownParser.EstimateMaxWidth(content),
-            Document = BuildDocument(content)
+            MaxWidth = ReadableMaxWidth,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Margin = new Thickness(-4, 0, -4, 0),
+            Document = BuildDocument(content, streaming)
         };
         AutomationProperties.SetName(rtb, "Message text");
         return rtb;
     }
 
-    public static void UpdateTail(FlowDocument doc, string shown, ref int committedLen, ref int committedBlocks)
+    public static void UpdateTail(FlowDocument doc, string shown, ref int committedLen, ref int committedBlocks, bool streaming = true)
     {
         if (doc == null) return;
         var commitAt = MarkdownParser.FindCommitOffset(shown);
@@ -107,12 +112,40 @@ public static class MessageRenderer
             committedLen = commitAt;
         }
 
-        while (doc.Blocks.Count > committedBlocks) doc.Blocks.Remove(doc.Blocks.LastBlock);
         if (committedLen < shown.Length)
         {
-            var tail = MarkdownParser.ParseBlocks(shown[committedLen..]);
-            if (tail.Count > 0) doc.Blocks.AddRange(tail);
+            var rawTail = shown[committedLen..];
+            var safeTail = streaming ? StreamingMarkdownSanitizer.Sanitize(rawTail) : rawTail;
+            var tail = MarkdownParser.ParseBlocks(safeTail);
+
+            // Fast in-place update when only the single trailing Paragraph changed — avoids full block tear-down flicker.
+            var tailCount = doc.Blocks.Count - committedBlocks;
+            if (tailCount == 1 && tail.Count == 1 &&
+                doc.Blocks.LastBlock is Paragraph existingP &&
+                tail[0] is Paragraph nextP &&
+                Math.Abs(existingP.FontSize - nextP.FontSize) < 0.01 &&
+                existingP.FontWeight == nextP.FontWeight &&
+                Equals(existingP.BorderBrush, nextP.BorderBrush))
+            {
+                existingP.Inlines.Clear();
+                while (nextP.Inlines.FirstInline != null)
+                {
+                    var inl = nextP.Inlines.FirstInline;
+                    nextP.Inlines.Remove(inl);
+                    existingP.Inlines.Add(inl);
+                }
+            }
+            else
+            {
+                while (doc.Blocks.Count > committedBlocks) doc.Blocks.Remove(doc.Blocks.LastBlock);
+                if (tail.Count > 0) doc.Blocks.AddRange(tail);
+            }
         }
-        TrimOuterMargins(doc);
+        else
+        {
+            while (doc.Blocks.Count > committedBlocks) doc.Blocks.Remove(doc.Blocks.LastBlock);
+        }
+
+        TrimOuterMargins(doc, group: !streaming);
     }
 }

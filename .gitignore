@@ -5,3 +5,7 @@ Settings.json
 # Logs and temp files
 *.log
 *.tmp
+
+# Build artifacts
+bin/
+obj/

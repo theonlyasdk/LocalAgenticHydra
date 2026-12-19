@@ -4,7 +4,7 @@ namespace LocalModelChat.Core;
 public static class AppPaths
 {
     public const string AppName = "Local Model Chat";
-    public const string AppVersion = "1.2.0";
+    public const string AppVersion = "1.3.0";
 
     public static string DataDir { get; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -15,6 +15,7 @@ public static class AppPaths
     public static string ModelsDir => Path.Combine(DataDir, "Models");
     public static string RuntimeRoot => Path.Combine(DataDir, "Runtimes");
     public static string WorkspaceDir => Path.Combine(DataDir, "Workspace");
+    public static string WebViewDir => Path.Combine(DataDir, "WebView2");
     public static string LogsDir => Path.Combine(DataDir, "Logs");
 
     public static string SettingsPath => Path.Combine(ConfigDir, "Settings.json");

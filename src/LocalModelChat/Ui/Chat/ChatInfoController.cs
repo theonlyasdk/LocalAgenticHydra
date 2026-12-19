@@ -86,6 +86,10 @@ public sealed class ChatInfoController
             _win.ChatInfoDates.Text = s == e ? s : $"From {s}\nTo {e}";
         }
         else _win.ChatInfoDates.Text = "No timestamps recorded";
+
+        _win.ChatInfoSysPrompt.Text = chat?.SystemPrompt ?? "";
+        _win.ChatInfoTempOverride.Text = chat?.TemperatureOverride ?? "";
+        _win.ChatInfoMaxTokOverride.Text = chat?.MaxTokensOverride?.ToString(CultureInfo.InvariantCulture) ?? "";
     }
 
     private void UpdateUsage(Conversation chat)
@@ -115,6 +119,17 @@ public sealed class ChatInfoController
         _win.ChatInfoTokenCoverage.Text = sum.Reported > 0
             ? $"Server usage from {sum.Reported} of {sum.Replies} replies. Input can include repeated history. Cached tokens are part of input."
             : "The server has not reported token usage for these replies.";
+
+        var statsParts = new List<string>();
+        if (sum.ToolCalls > 0)
+            statsParts.Add($"{sum.ToolCalls} tool calls ({sum.ToolFailed} failed)");
+        if (sum.FilesCreated > 0 || sum.FilesEdited > 0)
+            statsParts.Add($"{sum.FilesCreated} created, {sum.FilesEdited} edited");
+        if (sum.AvgTokensPerSecond > 0)
+            statsParts.Add($"avg {sum.AvgTokensPerSecond:0.0} tok/s");
+        if (sum.TotalElapsedSeconds > 0)
+            statsParts.Add($"{sum.TotalElapsedSeconds:0.0}s total");
+        _win.ChatInfoToolsSummary.Text = statsParts.Count > 0 ? string.Join(" · ", statsParts) : "No tool calls yet.";
 
         var (used, limit, configured) = UpdateContext(chat, sum.Latest);
 
@@ -204,7 +219,7 @@ public sealed class ChatInfoController
         _win.ChatContextColOutput.Width = new GridLength(outp, GridUnitType.Star);
         _win.ChatContextColFree.Width = new GridLength(hasLim ? free : hasUsed ? 0 : 1, GridUnitType.Star);
 
-        var (sysEst, toolEst) = ChatStreamingController.EstimatePromptOverhead(App.Settings.EnableTools);
+        var (sysEst, toolEst) = ChatStreamingController.EstimatePromptOverhead(App.Settings.EnableTools, App.Settings.ToolProfile, App.Settings.EnableShellTool);
         var showOverhead = sysEst > 0 || toolEst > 0;
         var overheadVis = showOverhead ? Visibility.Visible : Visibility.Collapsed;
         _win.ChatContextOverheadDivider.Visibility = overheadVis;

@@ -62,11 +62,36 @@ public sealed class ChatVirtualizer
     public static double EstimateHeight(ChatTurn turn)
     {
         var s = turn?.Content ?? "";
-        if (s.Length == 0) return 72.0;
+        var r = turn?.Reasoning ?? "";
+        if (s.Length == 0 && r.Length == 0) return 72.0;
+
         var nl = 0;
-        foreach (var ch in s) if (ch == '\n') nl++;
-        var lines = 1 + nl + s.Length / 68;
-        return Math.Max(64.0, Math.Min(1200.0, 46.0 + lines * 21.0));
+        var fenceCount = 0;
+        var toolCount = 0;
+        var tableLines = 0;
+        var pos = 0;
+        while (pos < s.Length)
+        {
+            var next = s.IndexOf('\n', pos);
+            var end = next < 0 ? s.Length : next;
+            var lineLen = end - pos;
+            if (lineLen >= 3 && s[pos] == '`' && s[pos + 1] == '`' && s[pos + 2] == '`')
+            {
+                fenceCount++;
+                if (lineLen >= 7 && s.AsSpan(pos, 7).SequenceEqual("```tool")) toolCount++;
+            }
+            else if (lineLen > 2 && s[pos] == '|') tableLines++;
+            nl++;
+            if (next < 0) break;
+            pos = next + 1;
+        }
+
+        var lines = Math.Max(1, nl + s.Length / 92);
+        var codeBonus = (fenceCount / 2) * 38.0;
+        var toolBonus = toolCount * 46.0;
+        var tableBonus = tableLines * 10.0;
+        var thoughtBonus = r.Length > 0 ? 32.0 : 0.0;
+        return Math.Max(68.0, Math.Min(2400.0, 48.0 + lines * 20.5 + codeBonus + toolBonus + tableBonus + thoughtBonus));
     }
 
     public void SetTurns(IReadOnlyList<ChatTurn> turns, Conversation conv)
@@ -263,7 +288,8 @@ public sealed class ChatVirtualizer
                     it.Element = _factory(it.Turn, false);
                     created = true;
                 }
-                if (it.Element.Parent != _host) _host.Children.Insert(pos, it.Element);
+                if (it.Element.Parent != _host)
+                    _host.Children.Insert(Math.Min(pos, Math.Max(1, _host.Children.Count - 1)), it.Element);
                 TouchLru(i);
                 if (created && !fromBottom)
                 {

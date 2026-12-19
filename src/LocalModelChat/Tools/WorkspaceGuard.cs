@@ -9,7 +9,6 @@ public static class WorkspaceGuard
     public const int MaxWriteBytes = 512 * 1024;
     public const int MaxReadLines = 400;
     public const int MaxListEntries = 200;
-    public const int MaxToolRounds = 6;
     public const int MaxWebChars = 16 * 1024;
 
     private static readonly HashSet<string> BlockedExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -19,15 +18,22 @@ public static class WorkspaceGuard
 
     private static readonly HashSet<string> BlockedNames = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".env", "credentials.json", "secrets.json", "id_rsa", "id_ed25519"
+        ".env", "credentials.json", "secrets.json", "id_rsa", "id_ed25519", ".git-credentials", ".netrc", ".npmrc"
     };
 
-    public static string ResolvePath(string root, string relPath, bool allowWrite = false)
+    public static string ResolvePath(string root, string relPath, bool allowWrite = false, bool turbo = false)
     {
         if (string.IsNullOrWhiteSpace(root))
             throw new InvalidOperationException("Workspace root is not configured.");
         var fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
         var rel = string.IsNullOrWhiteSpace(relPath) ? "." : relPath.Trim();
+
+        if (turbo)
+        {
+            return Path.IsPathRooted(rel)
+                ? Path.GetFullPath(rel)
+                : Path.GetFullPath(Path.Combine(fullRoot, rel));
+        }
 
         if (rel.StartsWith(@"\\", StringComparison.Ordinal) || rel.StartsWith("//", StringComparison.Ordinal))
             throw new UnauthorizedAccessException("Network/UNC paths are blocked.");
@@ -56,13 +62,14 @@ public static class WorkspaceGuard
 
         if (allowWrite)
         {
-            var fileName = Path.GetFileName(combined);
+            var fileName = Path.GetFileName(combined).TrimEnd('.', ' ');
             var ext = Path.GetExtension(fileName);
             if (BlockedNames.Contains(fileName) || fileName.StartsWith(".env.", StringComparison.OrdinalIgnoreCase))
                 throw new UnauthorizedAccessException($"Writing to sensitive file '{fileName}' is blocked.");
             if (BlockedExtensions.Contains(ext))
                 throw new UnauthorizedAccessException($"Writing executable or script file type '{ext}' is blocked.");
-            if (combined.Contains($"{Path.DirectorySeparatorChar}.git{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase))
+            if (combined.EndsWith($"{Path.DirectorySeparatorChar}.git", StringComparison.OrdinalIgnoreCase) ||
+                combined.Contains($"{Path.DirectorySeparatorChar}.git{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase))
                 throw new UnauthorizedAccessException("Modifying files inside .git is blocked.");
         }
 
@@ -77,8 +84,9 @@ public static class WorkspaceGuard
             throw new UnauthorizedAccessException("Only http and https URLs are allowed.");
         if (uri.IsLoopback)
             throw new UnauthorizedAccessException("Loopback URLs are blocked.");
-        var host = uri.Host;
+        var host = uri.Host.Trim('[', ']').TrimEnd('.');
         if (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase) ||
+            host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase) ||
             host.EndsWith(".local", StringComparison.OrdinalIgnoreCase))
             throw new UnauthorizedAccessException("Local network hostnames are blocked.");
 
@@ -95,12 +103,16 @@ public static class WorkspaceGuard
         if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
         {
             var b = ip.GetAddressBytes();
-            return b[0] == 10
+            return b[0] == 0
+                || b[0] == 10
                 || b[0] == 127
+                || (b[0] == 100 && b[1] >= 64 && b[1] <= 127)
                 || (b[0] == 169 && b[1] == 254)
                 || (b[0] == 172 && b[1] >= 16 && b[1] <= 31)
                 || (b[0] == 192 && b[1] == 168);
         }
-        return ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal || ip.IsIPv6Multicast;
+        var v6 = ip.GetAddressBytes();
+        var isUniqueLocal = (v6[0] & 0xFE) == 0xFC;
+        return ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal || ip.IsIPv6Multicast || isUniqueLocal;
     }
 }

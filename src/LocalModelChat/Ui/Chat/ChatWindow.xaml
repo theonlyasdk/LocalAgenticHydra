@@ -5,7 +5,8 @@
         xmlns:helpers="clr-namespace:LocalModelChat.Ui.Helpers"
         Title="Local Model Chat - Chat" Width="860" Height="692" MinWidth="540" MinHeight="442"
         Background="#141920" Foreground="#ECF2FA" FontFamily="Segoe UI" UseLayoutRounding="True"
-        WindowStartupLocation="Manual">
+        WindowStartupLocation="Manual" AllowDrop="True" DragOver="Window_OnDragOver" Drop="Window_OnDrop"
+        PreviewKeyDown="Window_OnPreviewKeyDown">
     <Window.Resources>
         <DataTemplate x:Key="ChatLocalModelItem">
             <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}"/>
@@ -118,6 +119,46 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style x:Key="TopTabButton" TargetType="Button">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Foreground" Value="#8EA0B5"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="Medium"/>
+            <Setter Property="Padding" Value="8,9"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="Transparent" Padding="{TemplateBinding Padding}">
+                            <TextBlock x:Name="TabText" Text="{TemplateBinding Content}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       Foreground="{TemplateBinding Foreground}"
+                                       FontSize="{TemplateBinding FontSize}"
+                                       FontWeight="{TemplateBinding FontWeight}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="TabText" Property="Foreground" Value="#DCE7F5"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="SettingLabel" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#DCE7F5"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="FontWeight" Value="Medium"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style x:Key="SettingHint" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#7F95AE"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="Margin" Value="0,2,0,0"/>
+        </Style>
     </Window.Resources>
     <DockPanel>
         <controls:TitleBar DockPanel.Dock="Top"/>
@@ -130,7 +171,7 @@
         <Border Background="#1B2430">
             <DockPanel Margin="12,16">
                 <TextBlock DockPanel.Dock="Top" Text="Conversations" FontWeight="SemiBold" Margin="4,0,0,12"/>
-                <Button x:Name="NewChat" DockPanel.Dock="Top" Height="34" FontSize="13" Margin="0,0,0,12"
+                <Button x:Name="NewChat" DockPanel.Dock="Top" Height="34" FontSize="13" Margin="0,0,0,8"
                         AutomationProperties.Name="New chat" Background="#293D54" Foreground="#ECF2FA" Click="NewChat_OnClick">
                     <StackPanel Orientation="Horizontal">
                         <Path Data="{DynamicResource Icon-message-square-plus}" Width="15" Height="15" Stretch="Uniform"
@@ -138,6 +179,169 @@
                         <TextBlock Text="New chat"/>
                     </StackPanel>
                 </Button>
+                <Border DockPanel.Dock="Top" Background="#141B23" BorderBrush="#2D3D50" BorderThickness="1" CornerRadius="6" Margin="0,0,0,8" Height="30">
+                    <DockPanel LastChildFill="True">
+                        <Path DockPanel.Dock="Left" Data="{DynamicResource Icon-search}" Width="13" Height="13" Stroke="#7F95AE"
+                              StrokeThickness="1.7" Stretch="Uniform" VerticalAlignment="Center" Margin="8,0,2,0"/>
+                        <TextBox x:Name="ChatSidebarSearch" FontSize="12" Padding="5,0,6,0" Background="Transparent" BorderThickness="0"
+                                 Tag="Search chats..." VerticalContentAlignment="Center" Height="28"
+                                 AutomationProperties.Name="Search conversations" TextChanged="SidebarSearch_OnTextChanged"/>
+                    </DockPanel>
+                </Border>
+                <Grid DockPanel.Dock="Bottom" Margin="0,10,0,0">
+                    <Button x:Name="ChatSettingsButton" Height="32" FontSize="12.5"
+                            HorizontalContentAlignment="Left" Padding="10,0" Background="Transparent" BorderThickness="0"
+                            Foreground="#B8CBE0" AutomationProperties.Name="Chat settings" ToolTip="Chat settings"
+                            Click="ChatSettings_OnClick">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Data="{DynamicResource Icon-settings}" Width="14" Height="14" Stretch="Uniform"
+                                  Stroke="#9EB0C4" StrokeThickness="1.4" StrokeLineJoin="Round" Margin="0,1,8,0" VerticalAlignment="Center"/>
+                            <TextBlock Text="Settings"/>
+                        </StackPanel>
+                    </Button>
+                    <Popup x:Name="ChatSettingsPopup" PlacementTarget="{Binding ElementName=ChatSettingsButton}"
+                           Placement="Top" VerticalOffset="-8" StaysOpen="False" AllowsTransparency="True">
+                        <Border Background="#1B232E" BorderBrush="#35465B" BorderThickness="1" CornerRadius="10"
+                                Width="476" MaxHeight="440">
+                            <Border.Effect>
+                                <DropShadowEffect BlurRadius="22" ShadowDepth="6" Opacity="0.55" Color="#000000"/>
+                            </Border.Effect>
+                            <DockPanel>
+                                <Grid DockPanel.Dock="Top" Margin="14,6,14,0">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="2"/>
+                                    </Grid.RowDefinitions>
+                                    <UniformGrid x:Name="SettingsTabStrip" Columns="4" Background="Transparent">
+                                        <Button x:Name="SettingsTabGeneral" Content="General" Style="{StaticResource TopTabButton}" Tag="0"/>
+                                        <Button x:Name="SettingsTabAppearance" Content="Appearance" Style="{StaticResource TopTabButton}" Tag="1"/>
+                                        <Button x:Name="SettingsTabTools" Content="Tools &amp; Web" Style="{StaticResource TopTabButton}" Tag="2"/>
+                                        <Button x:Name="SettingsTabGeneration" Content="Generation" Style="{StaticResource TopTabButton}" Tag="3"/>
+                                    </UniformGrid>
+                                    <Border Grid.Row="1" Height="1" VerticalAlignment="Bottom" Background="#2A3748"/>
+                                    <Canvas Grid.Row="1" Height="2" ClipToBounds="True" IsHitTestVisible="False">
+                                        <Border x:Name="SettingsTabIndicator" Height="2" Width="80" Background="#77B9FE" CornerRadius="1">
+                                            <Border.RenderTransform>
+                                                <TranslateTransform x:Name="SettingsIndicatorTx" X="0"/>
+                                            </Border.RenderTransform>
+                                        </Border>
+                                    </Canvas>
+                                </Grid>
+
+                                <TextBlock x:Name="SettingsStatusText" DockPanel.Dock="Bottom" Foreground="#F59A9A" FontSize="11.5"
+                                           Margin="16,0,16,10" Visibility="Collapsed"/>
+
+                                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="16,12,16,8">
+                                    <Grid>
+                                        <StackPanel x:Name="SettingsPanelGeneral" Visibility="Visible">
+                                            <DockPanel Margin="0,0,0,12">
+                                                <ComboBox x:Name="SettingsOpenChatBox" Style="{StaticResource DarkDropdown}" DockPanel.Dock="Right" Width="130" Height="30" FontSize="12"/>
+                                                <StackPanel Margin="0,0,12,0">
+                                                    <TextBlock Text="Open chat on launch" Style="{StaticResource SettingLabel}"/>
+                                                    <TextBlock Text="Choose whether Chat opens automatically on startup." Style="{StaticResource SettingHint}"/>
+                                                </StackPanel>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,12">
+                                                <ComboBox x:Name="SettingsAutoStartBox" Style="{StaticResource DarkDropdown}" DockPanel.Dock="Right" Width="130" Height="30" FontSize="12"/>
+                                                <StackPanel Margin="0,0,12,0">
+                                                    <TextBlock Text="Auto-start local model" Style="{StaticResource SettingLabel}"/>
+                                                    <TextBlock Text="Start the selected local model when sending a message." Style="{StaticResource SettingHint}"/>
+                                                </StackPanel>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,12">
+                                                <ComboBox x:Name="SettingsSendShortcutBox" Style="{StaticResource DarkDropdown}" DockPanel.Dock="Right" Width="130" Height="30" FontSize="12"/>
+                                                <StackPanel Margin="0,0,12,0">
+                                                    <TextBlock Text="Send shortcut" Style="{StaticResource SettingLabel}"/>
+                                                    <TextBlock Text="Use Enter or Ctrl+Enter to send messages." Style="{StaticResource SettingHint}"/>
+                                                </StackPanel>
+                                            </DockPanel>
+                                            <CheckBox x:Name="SettingsAutoTitlesCheck" Content="Auto-generate conversation titles" Foreground="#DCE7F5" FontSize="12.5" Margin="0,2,0,8"/>
+                                            <CheckBox x:Name="SettingsExpandThinkingCheck" Content="Always expand thinking section" Foreground="#DCE7F5" FontSize="12.5" Margin="0,0,0,0"/>
+                                        </StackPanel>
+
+                                        <StackPanel x:Name="SettingsPanelAppearance" Visibility="Collapsed">
+                                            <DockPanel Margin="0,0,0,12">
+                                                <ComboBox x:Name="SettingsToolDensityBox" Style="{StaticResource DarkDropdown}" DockPanel.Dock="Right" Width="130" Height="30" FontSize="12"/>
+                                                <StackPanel Margin="0,0,12,0">
+                                                    <TextBlock Text="Tool call density" Style="{StaticResource SettingLabel}"/>
+                                                    <TextBlock Text="Compact hides secondary details; Detailed wraps full output." Style="{StaticResource SettingHint}"/>
+                                                </StackPanel>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,12">
+                                                <ComboBox x:Name="SettingsThinkingPatternBox" Style="{StaticResource DarkDropdown}" DockPanel.Dock="Right" Width="196" Height="32" FontSize="12" MaxDropDownHeight="280">
+                                                    <ComboBox.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <DockPanel MinWidth="156">
+                                                                <controls:ThinkingPreview DockPanel.Dock="Right" PatternId="{Binding Id}" Margin="8,0,0,0"/>
+                                                                <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                            </DockPanel>
+                                                        </DataTemplate>
+                                                    </ComboBox.ItemTemplate>
+                                                </ComboBox>
+                                                <StackPanel Margin="0,0,12,0">
+                                                    <TextBlock Text="Thinking animation" Style="{StaticResource SettingLabel}"/>
+                                                    <TextBlock Text="Animation shown beside the status pill while generating." Style="{StaticResource SettingHint}"/>
+                                                </StackPanel>
+                                            </DockPanel>
+                                            <CheckBox x:Name="SettingsThinkingRandomCheck" Content="Randomize thinking animation per reply" Foreground="#DCE7F5" FontSize="12.5" Margin="0,2,0,8"/>
+                                            <CheckBox x:Name="SettingsTokenFadeCheck" Content="Fade in streaming tokens" Foreground="#DCE7F5" FontSize="12.5" Margin="0,0,0,8"/>
+                                            <CheckBox x:Name="SettingsSmoothScrollCheck" Content="Enable smooth scrolling across all scrollbars" Foreground="#DCE7F5" FontSize="12.5"/>
+                                        </StackPanel>
+
+                                        <StackPanel x:Name="SettingsPanelTools" Visibility="Collapsed">
+                                            <CheckBox x:Name="SettingsEnableToolsCheck" Content="Enable workspace file &amp; web tools" Foreground="#DCE7F5" FontSize="12.5" Margin="0,0,0,8"/>
+                                            <CheckBox x:Name="SettingsAllowWebFetchCheck" Content="Auto-allow web_fetch without confirmation" Foreground="#DCE7F5" FontSize="12.5" Margin="0,0,0,8"/>
+                                            <CheckBox x:Name="SettingsEnableShellCheck" Content="Enable run_command shell tool (always confirms outside Turbo)" Foreground="#F3C37A" FontSize="12" Margin="0,0,0,12"/>
+                                            <DockPanel Margin="0,0,0,12">
+                                                <ComboBox x:Name="SettingsToolProfileBox" Style="{StaticResource DarkDropdown}" DockPanel.Dock="Right" Width="130" Height="30" FontSize="12"/>
+                                                <StackPanel Margin="0,0,12,0">
+                                                    <TextBlock Text="Tool profile" Style="{StaticResource SettingLabel}"/>
+                                                    <TextBlock Text="Basic saves prompt tokens on smaller models; Full enables all tools." Style="{StaticResource SettingHint}"/>
+                                                </StackPanel>
+                                            </DockPanel>
+                                            <TextBlock Text="Tools workspace folder" Style="{StaticResource SettingLabel}" Margin="0,0,0,6"/>
+                                            <DockPanel>
+                                                <Button x:Name="SettingsBrowseWorkspaceBtn" DockPanel.Dock="Right" Style="{StaticResource CompactButton}" Height="30" FontSize="12"
+                                                        Padding="11,0" Background="#263446" Foreground="#DCE7F5" Margin="8,0,0,0">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <Path Data="{DynamicResource Icon-folder-open}" Width="13" Height="13" Stroke="#BCD2EC" StrokeThickness="1.6" Stretch="Uniform" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                                                        <TextBlock Text="Browse..." VerticalAlignment="Center"/>
+                                                    </StackPanel>
+                                                </Button>
+                                                <TextBox x:Name="SettingsWorkspaceBox" Height="30" FontSize="12" VerticalContentAlignment="Center"/>
+                                            </DockPanel>
+                                            <TextBlock Text="Leave blank to use the default LocalModelChat Workspace folder." Style="{StaticResource SettingHint}" Margin="0,6,0,0"/>
+                                        </StackPanel>
+
+                                        <StackPanel x:Name="SettingsPanelGeneration" Visibility="Collapsed">
+                                            <DockPanel Margin="0,0,0,12">
+                                                <TextBox x:Name="SettingsReplyTokensBox" DockPanel.Dock="Right" Width="130" Height="30" FontSize="12" VerticalContentAlignment="Center"/>
+                                                <StackPanel Margin="0,0,12,0">
+                                                    <TextBlock Text="Max reply tokens" Style="{StaticResource SettingLabel}"/>
+                                                    <TextBlock Text="Upper token limit per assistant response (default 4096)." Style="{StaticResource SettingHint}"/>
+                                                </StackPanel>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,12">
+                                                <TextBox x:Name="SettingsTemperatureBox" DockPanel.Dock="Right" Width="130" Height="30" FontSize="12" VerticalContentAlignment="Center"/>
+                                                <StackPanel Margin="0,0,12,0">
+                                                    <TextBlock Text="Temperature override" Style="{StaticResource SettingLabel}"/>
+                                                    <TextBlock Text="Optional 0.0–2.0 value; leave blank for model default." Style="{StaticResource SettingHint}"/>
+                                                </StackPanel>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,4">
+                                                <ComboBox x:Name="SettingsThinkingEffortBox" Style="{StaticResource DarkDropdown}" DockPanel.Dock="Right" Width="130" Height="30" FontSize="12"/>
+                                                <StackPanel Margin="0,0,12,0">
+                                                    <TextBlock Text="Default thinking effort" Style="{StaticResource SettingLabel}"/>
+                                                    <TextBlock Text="Reasoning level for thinking-capable models." Style="{StaticResource SettingHint}"/>
+                                                </StackPanel>
+                                            </DockPanel>
+                                        </StackPanel>
+                                    </Grid>
+                                </ScrollViewer>
+                            </DockPanel>
+                        </Border>
+                    </Popup>
+                </Grid>
                 <Grid>
                     <ListBox x:Name="ChatList" Background="#1B2430" Foreground="#ECF2FA" BorderThickness="0"
                              SelectionMode="Extended"
@@ -161,6 +365,11 @@
                                             <DockPanel>
                                                 <StackPanel x:Name="RowActions" DockPanel.Dock="Right" Orientation="Horizontal"
                                                             Visibility="Collapsed" Margin="3,0,0,0">
+                                                    <Button Style="{StaticResource ChatIconButton}" Tag="pin" ToolTip="Pin / unpin chat"
+                                                            AutomationProperties.Name="Pin chat">
+                                                        <Path Data="M 12 2 L 15 9 L 22 9.5 L 16.5 14 L 18.2 21 L 12 17.3 L 5.8 21 L 7.5 14 L 2 9.5 L 9 9 Z" Width="12" Height="12" Stretch="Uniform"
+                                                              Stroke="#F3C37A" StrokeThickness="1.5" StrokeLineJoin="Round"/>
+                                                    </Button>
                                                     <Button Style="{StaticResource ChatIconButton}" Tag="rename" ToolTip="Rename chat"
                                                             AutomationProperties.Name="Rename chat">
                                                         <Path Data="{DynamicResource Icon-pencil}" Width="13" Height="13" Stretch="Uniform"
@@ -176,14 +385,22 @@
                                                     <Path x:Name="BubbleIcon" Data="{DynamicResource Icon-message-square}" Width="13" Height="13"
                                                           Stretch="Uniform" Stroke="#A9C8E9" StrokeThickness="1.25" StrokeLineJoin="Round"
                                                           Margin="0,1,0,0"/>
+                                                    <Path x:Name="PinnedIcon" Data="{DynamicResource Icon-star}" Width="12" Height="12"
+                                                          Stretch="Uniform" Stroke="#F3C37A" Fill="#F3C37A" StrokeThickness="1.2" StrokeLineJoin="Round"
+                                                          Visibility="Collapsed"/>
                                                     <controls:ClassicSpinner x:Name="LoadingSpinner" Visibility="Collapsed"/>
                                                 </Grid>
                                                 <ContentPresenter VerticalAlignment="Center"/>
                                             </DockPanel>
                                         </Border>
                                         <ControlTemplate.Triggers>
+                                            <DataTrigger Binding="{Binding Pinned}" Value="True">
+                                                <Setter TargetName="BubbleIcon" Property="Visibility" Value="Collapsed"/>
+                                                <Setter TargetName="PinnedIcon" Property="Visibility" Value="Visible"/>
+                                            </DataTrigger>
                                             <DataTrigger Binding="{Binding IsGenerating}" Value="True">
                                                 <Setter TargetName="BubbleIcon" Property="Visibility" Value="Collapsed"/>
+                                                <Setter TargetName="PinnedIcon" Property="Visibility" Value="Collapsed"/>
                                                 <Setter TargetName="LoadingSpinner" Property="Visibility" Value="Visible"/>
                                             </DataTrigger>
                                             <Trigger Property="IsMouseOver" Value="True">
@@ -331,6 +548,11 @@
                                 </StackPanel>
                             </Border>
                         </Popup>
+                        <Button x:Name="ChatWorkspaceButton" Style="{StaticResource ChatIconButton}" Width="34" Height="34" Margin="0,0,4,0"
+                                AutomationProperties.Name="Workspace files" ToolTip="Workspace explorer (Ctrl+E)" Click="WorkspaceButton_OnClick">
+                            <Path Data="{DynamicResource Icon-folder-open}" Width="16" Height="16" Stroke="#BCD2EC" StrokeThickness="1.4"
+                                  Stretch="Uniform" StrokeLineJoin="Round"/>
+                        </Button>
                         <Button x:Name="ChatInfoButton" Style="{StaticResource ChatIconButton}" Width="34" Height="34"
                                 AutomationProperties.Name="Chat information" ToolTip="Chat information" Click="InfoButton_OnClick">
                             <Path Data="{DynamicResource Icon-panel-right}" Width="16" Height="16" Stroke="#BCD2EC" StrokeThickness="1.4"
@@ -363,12 +585,87 @@
                 <StackPanel Margin="22,18,22,14">
                     <StackPanel x:Name="ChatMessages"/>
                     <Border x:Name="ChatWaiting" HorizontalAlignment="Left" Visibility="Collapsed"
-                            Background="#202A36" CornerRadius="12" Padding="9,5" Margin="0,0,0,12" IsHitTestVisible="False"
-                            AutomationProperties.Name="Waiting for the model" AutomationProperties.LiveSetting="Polite"/>
+                            Background="#202A36" CornerRadius="12" Padding="10,6" Margin="0,4,0,12" IsHitTestVisible="False"
+                            AutomationProperties.Name="Waiting for the model" AutomationProperties.LiveSetting="Polite">
+                        <StackPanel x:Name="ChatWaitStack" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Border x:Name="ChatWaitAnim" Margin="-3,0,4,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="ChatWaitText" Text="Working..." Margin="0,0,0,0" Foreground="#B9C9DC"
+                                       FontSize="12" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
             </ScrollViewer>
-            <TextBlock x:Name="ChatEmpty" Grid.Row="1" Text="Send a message to start this conversation." TextWrapping="Wrap"
-                       HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#ACB9CA" Margin="20" IsHitTestVisible="False"/>
+            <StackPanel x:Name="ChatEmpty" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="24" MaxWidth="560">
+                <Border Width="44" Height="44" CornerRadius="12" Background="#1B2A3C" BorderBrush="#35506F" BorderThickness="1" HorizontalAlignment="Center" Margin="0,0,0,12">
+                    <Path Data="{DynamicResource Icon-sparkles}" Width="21" Height="21" Stroke="#77B9FE" StrokeThickness="1.7" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+                <TextBlock Text="Start a conversation" FontSize="19" FontWeight="SemiBold" Foreground="#ECF2FA" HorizontalAlignment="Center"/>
+                <TextBlock Text="Pick a starter or type a message below. Use @ for files, / for commands, Ctrl+K for palette."
+                           FontSize="12" Foreground="#8EA0B5" Margin="0,6,0,18" TextAlignment="Center" TextWrapping="Wrap"/>
+                <UniformGrid Columns="2" Rows="2">
+                    <Button x:Name="StarterWebBtn" Style="{StaticResource StarterCardButton}" Margin="5"
+                            Tag="Create a clean responsive single-page HTML app in this workspace with separate index.html, styles.css, and app.js files." Click="StarterCard_OnClick">
+                        <DockPanel LastChildFill="True">
+                            <Border DockPanel.Dock="Left" Width="32" Height="32" CornerRadius="8" Background="#1A2E44" Margin="0,0,11,0" VerticalAlignment="Center">
+                                <Path Data="{DynamicResource Icon-code}" Width="15" Height="15" Stroke="#77B9FE" StrokeThickness="1.8" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="Build a webpage" FontWeight="SemiBold" FontSize="12.5" Foreground="#ECF2FA"/>
+                                <TextBlock Text="HTML, CSS &amp; JS in workspace" FontSize="11" Foreground="#8EA0B5" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
+                        </DockPanel>
+                    </Button>
+                    <Button x:Name="StarterExploreBtn" Style="{StaticResource StarterCardButton}" Margin="5"
+                            Tag="List the files in this workspace and give me a quick summary of what is here." Click="StarterCard_OnClick">
+                        <DockPanel LastChildFill="True">
+                            <Border DockPanel.Dock="Left" Width="32" Height="32" CornerRadius="8" Background="#193026" Margin="0,0,11,0" VerticalAlignment="Center">
+                                <Path Data="{DynamicResource Icon-folder-open}" Width="15" Height="15" Stroke="#9BE7B5" StrokeThickness="1.7" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="Explore workspace" FontWeight="SemiBold" FontSize="12.5" Foreground="#ECF2FA"/>
+                                <TextBlock Text="List and summarize project files" FontSize="11" Foreground="#8EA0B5" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
+                        </DockPanel>
+                    </Button>
+                    <Button x:Name="StarterSearchBtn" Style="{StaticResource StarterCardButton}" Margin="5"
+                            Tag="Search the web for the latest news about local AI models and summarize 3 key updates with links." Click="StarterCard_OnClick">
+                        <DockPanel LastChildFill="True">
+                            <Border DockPanel.Dock="Left" Width="32" Height="32" CornerRadius="8" Background="#25233D" Margin="0,0,11,0" VerticalAlignment="Center">
+                                <Path Data="{DynamicResource Icon-globe}" Width="15" Height="15" Stroke="#B38CFF" StrokeThickness="1.7" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="Search the web" FontWeight="SemiBold" FontSize="12.5" Foreground="#ECF2FA"/>
+                                <TextBlock Text="Current info with cited links" FontSize="11" Foreground="#8EA0B5" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
+                        </DockPanel>
+                    </Button>
+                    <Button x:Name="StarterReviewBtn" Style="{StaticResource StarterCardButton}" Margin="5"
+                            Tag="Use grep_search or read_file to inspect this workspace and suggest 3 practical improvements." Click="StarterCard_OnClick">
+                        <DockPanel LastChildFill="True">
+                            <Border DockPanel.Dock="Left" Width="32" Height="32" CornerRadius="8" Background="#322716" Margin="0,0,11,0" VerticalAlignment="Center">
+                                <Path Data="{DynamicResource Icon-file-search}" Width="15" Height="15" Stroke="#F3C37A" StrokeThickness="1.7" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="Review project" FontWeight="SemiBold" FontSize="12.5" Foreground="#ECF2FA"/>
+                                <TextBlock Text="Inspect code and propose fixes" FontSize="11" Foreground="#8EA0B5" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
+                        </DockPanel>
+                    </Button>
+                </UniformGrid>
+            </StackPanel>
+            <StackPanel x:Name="ChatLoading" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center"
+                        Margin="20" Visibility="Collapsed" IsHitTestVisible="False"
+                        AutomationProperties.LiveSetting="Polite">
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                    <Viewbox Width="18" Height="18" Margin="0,0,10,0" VerticalAlignment="Center">
+                        <controls:ClassicSpinner/>
+                    </Viewbox>
+                    <TextBlock x:Name="ChatLoadingTitle" Text="Loading model..." FontSize="14" FontWeight="Medium"
+                               Foreground="#DCE7F5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="420"/>
+                </StackPanel>
+                <TextBlock x:Name="ChatLoadingHint" Text="Starting local server..." FontSize="12"
+                           Foreground="#8EA0B5" Margin="0,6,0,0" HorizontalAlignment="Center" TextWrapping="Wrap"/>
+            </StackPanel>
             <Border Grid.Row="1" Height="25" VerticalAlignment="Bottom" Margin="0,0,12,0" IsHitTestVisible="False">
                 <Border.Background>
                     <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
@@ -378,8 +675,26 @@
                     </LinearGradientBrush>
                 </Border.Background>
             </Border>
-            <Button x:Name="ChatJumpBottom" Grid.Row="1" Width="36" Height="36" HorizontalAlignment="Center" VerticalAlignment="Bottom"
-                    Margin="0,0,0,9" Visibility="Collapsed" Background="#263B51" Cursor="Hand" ToolTip="Jump to latest message"
+            <Border x:Name="ChatFindBar" Grid.Row="1" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,10,16,0"
+                    Background="#1B2430" BorderBrush="#40576F" BorderThickness="1" CornerRadius="8" Padding="8,5" Visibility="Collapsed">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Path Data="{DynamicResource Icon-search}" Width="13" Height="13" Stroke="#7F95AE" StrokeThickness="1.7" Stretch="Uniform" Margin="2,0,6,0" VerticalAlignment="Center"/>
+                    <TextBox x:Name="ChatFindInput" Width="178" Height="24" FontSize="12" Padding="6,0" VerticalContentAlignment="Center"
+                             Background="#141B23" BorderBrush="#2E3F54" Tag="Find in chat..." TextChanged="FindInput_OnTextChanged" PreviewKeyDown="FindInput_OnPreviewKeyDown"/>
+                    <TextBlock x:Name="ChatFindCount" Text="0 / 0" FontSize="11" Foreground="#8EA0B5" Margin="8,0,6,0" VerticalAlignment="Center"/>
+                    <Button Style="{StaticResource ChatIconButton}" Width="22" Height="22" ToolTip="Previous match (Shift+Enter)" Click="FindPrev_OnClick">
+                        <Path Data="{DynamicResource Icon-chevron-up}" Width="12" Height="12" Stroke="#BCD2EC" StrokeThickness="1.7" Stretch="Uniform"/>
+                    </Button>
+                    <Button Style="{StaticResource ChatIconButton}" Width="22" Height="22" ToolTip="Next match (Enter)" Click="FindNext_OnClick">
+                        <Path Data="{DynamicResource Icon-chevron-down}" Width="12" Height="12" Stroke="#BCD2EC" StrokeThickness="1.7" Stretch="Uniform"/>
+                    </Button>
+                    <Button Style="{StaticResource ChatIconButton}" Width="22" Height="22" ToolTip="Close (Esc)" Click="FindClose_OnClick">
+                        <Path Data="{DynamicResource Icon-x}" Width="11" Height="11" Stroke="#BCD2EC" StrokeThickness="1.6" Stretch="Uniform"/>
+                    </Button>
+                </StackPanel>
+            </Border>
+            <Button x:Name="ChatJumpBottom" Grid.Row="1" Width="36" Height="36" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,10"
+                    Visibility="Collapsed" Background="#263B51" Cursor="Hand" ToolTip="Jump to latest message"
                     AutomationProperties.Name="Jump to latest message" RenderTransformOrigin="0.5,0.5" Click="JumpBottom_OnClick">
                 <Button.RenderTransform><ScaleTransform x:Name="ChatJumpScale"/></Button.RenderTransform>
                 <Path Data="{DynamicResource Icon-arrow-down}" Width="16" Height="16" Stroke="#D6E9FF" StrokeThickness="1.6" Stretch="Uniform"/>
@@ -395,6 +710,40 @@
                     </ControlTemplate>
                 </Button.Template>
             </Button>
+            <StackPanel Grid.Row="1" Orientation="Vertical" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,18,14">
+                <Button x:Name="ChatJumpPrev" Width="28" Height="28" Margin="0,0,0,4" Visibility="Collapsed" Style="{StaticResource ChatIconButton}"
+                        Background="#202B39" ToolTip="Previous message (Alt+Up)" Click="JumpPrevTurn_OnClick">
+                    <Path Data="M 18 15 L 12 9 L 6 15" Width="12" Height="12" Stroke="#BCD2EC" StrokeThickness="1.6" Stretch="Uniform"/>
+                </Button>
+                <Button x:Name="ChatJumpNext" Width="28" Height="28" Visibility="Collapsed" Style="{StaticResource ChatIconButton}"
+                        Background="#202B39" ToolTip="Next message (Alt+Down)" Click="JumpNextTurn_OnClick">
+                    <Path Data="M 6 9 L 12 15 L 18 9" Width="12" Height="12" Stroke="#BCD2EC" StrokeThickness="1.6" Stretch="Uniform"/>
+                </Button>
+            </StackPanel>
+            <Border x:Name="ChatWorkspacePanel" Grid.Row="1" Width="270" HorizontalAlignment="Right" VerticalAlignment="Stretch"
+                    Margin="6,8,12,8" Background="#1C2836" BorderBrush="#40576F" BorderThickness="1" CornerRadius="9" Visibility="Collapsed">
+                <DockPanel Margin="12">
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <Button Style="{StaticResource ChatIconButton}" ToolTip="Refresh files" Click="WorkspaceRefresh_OnClick">
+                                <Path Data="{DynamicResource Icon-refresh-cw}" Width="12" Height="12" Stroke="#BCD2EC" StrokeThickness="1.4" Stretch="Uniform"/>
+                            </Button>
+                            <Button Style="{StaticResource ChatIconButton}" ToolTip="Open in Explorer" Click="WorkspaceOpenFolder_OnClick">
+                                <Path Data="{DynamicResource Icon-folder-open}" Width="12" Height="12" Stroke="#BCD2EC" StrokeThickness="1.4" Stretch="Uniform"/>
+                            </Button>
+                            <Button Style="{StaticResource ChatIconButton}" ToolTip="Close (Ctrl+E)" Click="WorkspaceClose_OnClick">
+                                <Path Data="{DynamicResource Icon-x}" Width="13" Height="13" Stroke="#BCD2EC" StrokeThickness="1.4" Stretch="Uniform"/>
+                            </Button>
+                        </StackPanel>
+                        <TextBlock Text="Workspace" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <TextBlock x:Name="ChatWorkspaceRootLabel" DockPanel.Dock="Top" Foreground="#7F95AE" FontSize="10.5"
+                               TextTrimming="CharacterEllipsis" Margin="0,0,0,8"/>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel x:Name="ChatWorkspaceFileList"/>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
             <Border x:Name="ChatInfoPanel" Grid.Row="1" Width="265" HorizontalAlignment="Right" VerticalAlignment="Stretch"
                     Margin="6,8,12,8" Background="#1C2836" BorderBrush="#40576F" BorderThickness="1" CornerRadius="9" Visibility="Collapsed">
                 <Border.RenderTransform><TranslateTransform x:Name="ChatInfoMove"/></Border.RenderTransform>
@@ -436,12 +785,133 @@
                             <TextBlock x:Name="ChatInfoTokenCoverage" Foreground="#ACB9CA" FontSize="11" TextWrapping="Wrap"/>
                             <TextBlock Text="Activity" Foreground="#A9C8E9" FontSize="12" Margin="0,13,0,3"/>
                             <TextBlock x:Name="ChatInfoDates" TextWrapping="Wrap"/>
+                            <TextBlock Text="Tool &amp; session stats" Foreground="#A9C8E9" FontSize="12" Margin="0,13,0,4"/>
+                            <TextBlock x:Name="ChatInfoToolsSummary" Text="No tool calls yet." Foreground="#C4D1E0" FontSize="11.5" TextWrapping="Wrap"/>
+                            <TextBlock Text="Per-chat overrides" Foreground="#A9C8E9" FontSize="12" Margin="0,14,0,4"/>
+                            <TextBlock Text="System prompt" Foreground="#8EA0B5" FontSize="11" Margin="0,0,0,2"/>
+                            <TextBox x:Name="ChatInfoSysPrompt" Height="56" FontSize="11.5" TextWrapping="Wrap" AcceptsReturn="True"
+                                     VerticalScrollBarVisibility="Auto" Background="#141B23" BorderBrush="#2E3F54" LostFocus="ChatOverrides_OnLostFocus"/>
+                            <UniformGrid Columns="2" Margin="0,6,0,0">
+                                <StackPanel Margin="0,0,4,0">
+                                    <TextBlock Text="Temperature" Foreground="#8EA0B5" FontSize="11" Margin="0,0,0,2"/>
+                                    <TextBox x:Name="ChatInfoTempOverride" Height="26" FontSize="11.5" Background="#141B23" BorderBrush="#2E3F54" LostFocus="ChatOverrides_OnLostFocus"/>
+                                </StackPanel>
+                                <StackPanel Margin="4,0,0,0">
+                                    <TextBlock Text="Max tokens" Foreground="#8EA0B5" FontSize="11" Margin="0,0,0,2"/>
+                                    <TextBox x:Name="ChatInfoMaxTokOverride" Height="26" FontSize="11.5" Background="#141B23" BorderBrush="#2E3F54" LostFocus="ChatOverrides_OnLostFocus"/>
+                                </StackPanel>
+                            </UniformGrid>
                         </StackPanel>
                     </ScrollViewer>
                 </DockPanel>
             </Border>
             <Border Grid.Row="2" Background="#141920">
                 <StackPanel Margin="22,8,22,16">
+                    <Border x:Name="ChatApprovalBanner" Background="#172230" BorderBrush="#3F648C" BorderThickness="1" CornerRadius="10"
+                            Padding="12,10" Margin="0,0,0,8" Visibility="Collapsed">
+                        <DockPanel LastChildFill="True">
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
+                                <Button x:Name="ApprovalAllowOnceBtn" Style="{StaticResource BannerActionButton}" Margin="0,0,6,0"
+                                        Background="#1F4A36" BorderBrush="#367A5A" Foreground="#E6FBEF" ToolTip="Allow once (Y)"/>
+                                <Button x:Name="ApprovalAllowChatBtn" Style="{StaticResource BannerActionButton}" Margin="0,0,6,0"
+                                        Background="#1F3B58" BorderBrush="#3B6895" Foreground="#E6F2FF" ToolTip="Allow in this chat (A)"/>
+                                <Button x:Name="ApprovalAutoWsBtn" Style="{StaticResource BannerActionButton}" Margin="0,0,6,0"
+                                        Background="#332919" BorderBrush="#6B542E" Foreground="#F3C37A" ToolTip="Switch to Workspace Auto"/>
+                                <Button x:Name="ApprovalDenyBtn" Style="{StaticResource BannerActionButton}"
+                                        Background="#422127" BorderBrush="#753942" Foreground="#F8B4B4" ToolTip="Deny (Esc)"/>
+                            </StackPanel>
+                            <DockPanel LastChildFill="True" VerticalAlignment="Center">
+                                <Border x:Name="ApprovalIconBadge" DockPanel.Dock="Left" Width="34" Height="34" CornerRadius="8"
+                                        Background="#1A2E44" BorderBrush="#3F648C" BorderThickness="1" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock x:Name="ApprovalTitle" Text="Allow tool action?" FontWeight="SemiBold" FontSize="12.5" Foreground="#ECF2FA"/>
+                                    <Border Background="#0F1721" BorderBrush="#263648" BorderThickness="1" CornerRadius="5" Padding="7,2" Margin="0,4,0,0" HorizontalAlignment="Left">
+                                        <TextBlock x:Name="ApprovalDetail" FontSize="11.5" Foreground="#B8CBE0" TextWrapping="Wrap" MaxHeight="52"/>
+                                    </Border>
+                                </StackPanel>
+                            </DockPanel>
+                        </DockPanel>
+                    </Border>
+                    <Border x:Name="ChatCompactBanner" Background="#262014" BorderBrush="#6E5A2E" BorderThickness="1" CornerRadius="10"
+                            Padding="12,8" Margin="0,0,0,8" Visibility="Collapsed">
+                        <DockPanel LastChildFill="True">
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                                <Button x:Name="ChatCompactBtn" Style="{StaticResource BannerActionButton}"
+                                        Background="#42351A" BorderBrush="#7A6230" Foreground="#F5DC9F" Click="CompactHistory_OnClick">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Path Data="{DynamicResource Icon-history}" Width="12" Height="12" Stroke="#F3C37A" StrokeThickness="1.8" Stretch="Uniform" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                        <TextBlock Text="Compact history" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
+                                <Button Style="{StaticResource ChatIconButton}" Width="24" Height="24" Margin="6,0,0,0" ToolTip="Dismiss" Click="CompactDismiss_OnClick">
+                                    <Path Data="{DynamicResource Icon-x}" Width="12" Height="12" Stroke="#C7B284" StrokeThickness="1.6" Stretch="Uniform"/>
+                                </Button>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Path Data="{DynamicResource Icon-alert-triangle}" Width="15" Height="15" Stroke="#F3C37A" StrokeThickness="1.8" Stretch="Uniform" Margin="0,0,9,0" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="ChatCompactText" Text="Context is over 85% full." FontSize="12" Foreground="#F3D99B" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
+                    <Border x:Name="ChatRetryBanner" Background="#2A191D" BorderBrush="#6E3A3F" BorderThickness="1" CornerRadius="10"
+                            Padding="12,8" Margin="0,0,0,8" Visibility="Collapsed">
+                        <DockPanel LastChildFill="True">
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                                <Button x:Name="ChatBumpRetryBtn" Style="{StaticResource BannerActionButton}"
+                                        Background="#4A272E" BorderBrush="#7E424B" Foreground="#FAD0D0" Click="BumpAndRetry_OnClick">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Path Data="{DynamicResource Icon-zap}" Width="12" Height="12" Stroke="#F8A8A8" StrokeThickness="1.8" Stretch="Uniform" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                        <TextBlock Text="Bump Max Tokens &amp; Retry" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
+                                <Button Style="{StaticResource ChatIconButton}" Width="24" Height="24" Margin="6,0,0,0" ToolTip="Dismiss" Click="RetryDismiss_OnClick">
+                                    <Path Data="{DynamicResource Icon-x}" Width="12" Height="12" Stroke="#C49A9F" StrokeThickness="1.6" Stretch="Uniform"/>
+                                </Button>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Path Data="{DynamicResource Icon-alert-triangle}" Width="15" Height="15" Stroke="#F59A9A" StrokeThickness="1.8" Stretch="Uniform" Margin="0,0,9,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="Last tool call was cut off by max_tokens." FontSize="12" Foreground="#F5B5B5" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
+                    <WrapPanel x:Name="ChatFollowUpBar" Visibility="Collapsed" Margin="52,0,0,6"/>
+                    <Popup x:Name="ChatSlashPopup" PlacementTarget="{Binding ElementName=ChatDraft}"
+                           Placement="Top" VerticalOffset="-4" StaysOpen="False" AllowsTransparency="True">
+                        <Border Background="#1B232E" BorderBrush="#425671" BorderThickness="1" CornerRadius="8" Padding="4" MinWidth="280" MaxHeight="240">
+                            <ListBox x:Name="ChatSlashList" Background="Transparent" BorderThickness="0" Foreground="#ECF2FA" FontSize="12"/>
+                        </Border>
+                    </Popup>
+                    <WrapPanel x:Name="ChatAttachmentChips" Visibility="Collapsed" Margin="52,0,0,4"/>
+                    <Border x:Name="ChatQueuePanel" Visibility="Collapsed" Margin="52,0,52,6"
+                            Background="#19212C" BorderBrush="#304054" BorderThickness="1" CornerRadius="10" Padding="10,7,8,7">
+                        <StackPanel>
+                            <Border x:Name="ChatQueueHeader" Background="Transparent" Padding="2,0,2,2">
+                                <DockPanel LastChildFill="True">
+                                    <Path x:Name="ChatQueueChevron" DockPanel.Dock="Right" Data="{DynamicResource Icon-chevron-down}"
+                                          Width="13" Height="13" Stroke="#8EA0B5" StrokeThickness="1.7" Stretch="Uniform"
+                                          VerticalAlignment="Center" Margin="6,0,4,0"/>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="Queued Messages" FontSize="12" FontWeight="SemiBold" Foreground="#ECF2FA" VerticalAlignment="Center"/>
+                                        <Border Background="#2A3A4E" CornerRadius="9" Padding="6,1" Margin="7,0,7,0" VerticalAlignment="Center">
+                                            <TextBlock x:Name="ChatQueueCount" Text="1" FontSize="10.5" FontWeight="SemiBold" Foreground="#DCE7F5"/>
+                                        </Border>
+                                        <TextBlock x:Name="ChatQueueSubtitle" Text="Sends after model finishes working" FontSize="11.5"
+                                                   Foreground="#8EA0B5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                </DockPanel>
+                            </Border>
+                            <ScrollViewer x:Name="ChatQueueScroller" MaxHeight="132" VerticalScrollBarVisibility="Auto"
+                                          HorizontalScrollBarVisibility="Disabled" Margin="0,4,0,0">
+                                <StackPanel x:Name="ChatQueueList"/>
+                            </ScrollViewer>
+                        </StackPanel>
+                    </Border>
+                    <Popup x:Name="ChatMentionPopup" PlacementTarget="{Binding ElementName=ChatDraft}"
+                           Placement="Top" VerticalOffset="-4" StaysOpen="False" AllowsTransparency="True">
+                        <Border Background="#1B232E" BorderBrush="#425671" BorderThickness="1" CornerRadius="8" Padding="4" MinWidth="260" MaxHeight="200">
+                            <ListBox x:Name="ChatMentionList" Background="Transparent" BorderThickness="0" Foreground="#ECF2FA" FontSize="12"/>
+                        </Border>
+                    </Popup>
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="44"/>
@@ -473,19 +943,19 @@
                                Placement="Top" VerticalOffset="-8" StaysOpen="False" AllowsTransparency="True">
                             <Border Background="#202A36" BorderBrush="#425671" BorderThickness="1" CornerRadius="10" Padding="5" MinWidth="210">
                                 <StackPanel>
-                                    <Button x:Name="ChatAttachFileItem" IsEnabled="False" HorizontalContentAlignment="Left"
-                                            ToolTipService.ShowOnDisabled="True"
-                                            ToolTip="File attachments are not supported by the current model.">
+                                    <Button x:Name="ChatAttachFileItem" Cursor="Hand" HorizontalContentAlignment="Left" Click="AttachFileItem_OnClick">
                                         <Button.Template>
                                             <ControlTemplate TargetType="Button">
-                                                <Border Background="Transparent" CornerRadius="6" Padding="9,7" Opacity="0.44">
+                                                <Border x:Name="AttSurface" Background="Transparent" CornerRadius="6" Padding="9,7">
                                                     <StackPanel Orientation="Horizontal">
                                                         <Path Data="{DynamicResource Icon-file-text}" Width="15" Height="15" Stroke="#A7C9EA"
                                                               StrokeThickness="1.5" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,9,0"/>
                                                         <TextBlock Text="Attach file" Foreground="#ECF2FA" FontSize="13" VerticalAlignment="Center"/>
-                                                        <TextBlock Text=" (unsupported)" Foreground="#8EA0B5" FontSize="11" VerticalAlignment="Center"/>
                                                     </StackPanel>
                                                 </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="AttSurface" Property="Background" Value="#314C68"/></Trigger>
+                                                </ControlTemplate.Triggers>
                                             </ControlTemplate>
                                         </Button.Template>
                                     </Button>
@@ -586,8 +1056,8 @@
                                   DropDownOpened="ChatModelPicker_OnDropDownOpened"
                                   DropDownClosed="ChatModelPicker_OnDropDownClosed"
                                   SelectionChanged="ChatModelPicker_OnSelectionChanged"/>
-                        <ComboBox x:Name="ChatThinkingPicker" DockPanel.Dock="Left" Height="24" FontSize="11.5"
-                                  Foreground="#9EB9D8" Cursor="Hand" Margin="0,0,10,0" VerticalAlignment="Center"
+                        <ComboBox x:Name="ChatThinkingPicker" DockPanel.Dock="Left" Height="24" FontSize="12"
+                                  Foreground="#B9C9DC" Cursor="Hand" Margin="0,0,10,0" VerticalAlignment="Center"
                                   Visibility="Collapsed" ToolTip="Thinking effort" AutomationProperties.Name="Thinking effort"
                                   SelectionChanged="ChatThinkingPicker_OnSelectionChanged">
                             <ComboBox.ItemContainerStyle>
@@ -600,7 +1070,8 @@
                                                       IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
                                             <ToggleButton.Template>
                                                 <ControlTemplate TargetType="ToggleButton">
-                                                    <Border x:Name="Surf" Background="Transparent" CornerRadius="5"/>
+                                                    <Border x:Name="Surf" Background="Transparent" BorderBrush="Transparent"
+                                                            BorderThickness="1" CornerRadius="5"/>
                                                     <ControlTemplate.Triggers>
                                                         <Trigger Property="IsMouseOver" Value="True">
                                                             <Setter TargetName="Surf" Property="Background" Value="#202B39"/>
@@ -612,19 +1083,99 @@
                                                 </ControlTemplate>
                                             </ToggleButton.Template>
                                         </ToggleButton>
-                                        <ContentPresenter Margin="6,0,18,0" VerticalAlignment="Center" IsHitTestVisible="False"
+                                        <ContentPresenter Margin="6,0,20,0" VerticalAlignment="Center" IsHitTestVisible="False"
                                                           Content="{TemplateBinding SelectionBoxItem}"/>
-                                        <Path HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,2,5,0"
-                                              Data="M0,3.5 L3.5,0 L7,3.5" Stroke="#8EA0B5" StrokeThickness="1.3"
+                                        <Path HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,2,6,0"
+                                              Data="M0,3.5 L3.5,0 L7,3.5" Stroke="#9EB0C4" StrokeThickness="1.35"
                                               StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" IsHitTestVisible="False"/>
+                                        <Border x:Name="FocusRing" BorderBrush="#77B9FE" BorderThickness="1"
+                                                CornerRadius="5" IsHitTestVisible="False" Visibility="Collapsed"/>
                                         <Popup x:Name="PART_Popup" Placement="Top" AllowsTransparency="True"
                                                IsOpen="{TemplateBinding IsDropDownOpen}" VerticalOffset="-5" Focusable="False">
                                             <Border Background="#202A36" BorderBrush="#3B4C60" BorderThickness="1" CornerRadius="6"
-                                                    MinWidth="92" Padding="3">
+                                                    MinWidth="96" Padding="4">
                                                 <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/>
                                             </Border>
                                         </Popup>
                                     </Grid>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                            <Setter TargetName="FocusRing" Property="Visibility" Value="Visible"/>
+                                        </Trigger>
+                                        <Trigger Property="IsEnabled" Value="False">
+                                            <Setter Property="Opacity" Value="0.5"/>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </ComboBox.Template>
+                        </ComboBox>
+                        <ComboBox x:Name="ChatPermissionPicker" DockPanel.Dock="Left" Height="24" FontSize="12"
+                                  HorizontalAlignment="Left"
+                                  Foreground="#B9C9DC" Cursor="Hand" Margin="0,0,10,0" VerticalAlignment="Center"
+                                  ToolTip="Tool permission mode" AutomationProperties.Name="Tool permission mode"
+                                  SelectionChanged="ChatPermissionPicker_OnSelectionChanged">
+                            <ComboBox.ItemContainerStyle>
+                                <Style TargetType="ComboBoxItem" BasedOn="{StaticResource DarkDropdownItem}">
+                                    <Setter Property="ToolTip" Value="{Binding Tip}"/>
+                                </Style>
+                            </ComboBox.ItemContainerStyle>
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Path Data="{Binding IconGeometry}" Width="12" Height="12" Stretch="Uniform"
+                                              Stroke="{Binding ColorBrush}" StrokeThickness="1.7" StrokeLineJoin="Round"
+                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" VerticalAlignment="Center"/>
+                                        <TextBlock Text="{Binding Label}" Margin="5,0,0,0" VerticalAlignment="Center"
+                                                   Foreground="{Binding ColorBrush}"/>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                            <ComboBox.Template>
+                                <ControlTemplate TargetType="ComboBox">
+                                    <Grid HorizontalAlignment="Left">
+                                        <ToggleButton Focusable="False" ClickMode="Press"
+                                                      IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+                                            <ToggleButton.Template>
+                                                <ControlTemplate TargetType="ToggleButton">
+                                                    <Border x:Name="Surf" Background="Transparent" BorderBrush="Transparent"
+                                                            BorderThickness="1" CornerRadius="5"/>
+                                                    <ControlTemplate.Triggers>
+                                                        <Trigger Property="IsMouseOver" Value="True">
+                                                            <Setter TargetName="Surf" Property="Background" Value="#202B39"/>
+                                                        </Trigger>
+                                                        <Trigger Property="IsChecked" Value="True">
+                                                            <Setter TargetName="Surf" Property="Background" Value="#202B39"/>
+                                                        </Trigger>
+                                                    </ControlTemplate.Triggers>
+                                                </ControlTemplate>
+                                            </ToggleButton.Template>
+                                        </ToggleButton>
+                                        <StackPanel Orientation="Horizontal" Margin="6,0,6,0" VerticalAlignment="Center" IsHitTestVisible="False">
+                                            <ContentPresenter VerticalAlignment="Center"
+                                                              Content="{TemplateBinding SelectionBoxItem}"
+                                                              ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"/>
+                                            <Path VerticalAlignment="Center" Margin="6,1,0,0"
+                                                  Data="M0,3.5 L3.5,0 L7,3.5" Stroke="#9EB0C4" StrokeThickness="1.35"
+                                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                                        </StackPanel>
+                                        <Border x:Name="FocusRing" BorderBrush="#77B9FE" BorderThickness="1"
+                                                CornerRadius="5" IsHitTestVisible="False" Visibility="Collapsed"/>
+                                        <Popup x:Name="PART_Popup" Placement="Top" AllowsTransparency="True"
+                                               IsOpen="{TemplateBinding IsDropDownOpen}" VerticalOffset="-5" Focusable="False">
+                                            <Border Background="#202A36" BorderBrush="#3B4C60" BorderThickness="1" CornerRadius="6"
+                                                    MinWidth="156" Padding="4">
+                                                <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/>
+                                            </Border>
+                                        </Popup>
+                                    </Grid>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                            <Setter TargetName="FocusRing" Property="Visibility" Value="Visible"/>
+                                        </Trigger>
+                                        <Trigger Property="IsEnabled" Value="False">
+                                            <Setter Property="Opacity" Value="0.5"/>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
                                 </ControlTemplate>
                             </ComboBox.Template>
                         </ComboBox>

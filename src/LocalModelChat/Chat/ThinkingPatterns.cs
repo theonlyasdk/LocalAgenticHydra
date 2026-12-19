@@ -26,6 +26,7 @@ public sealed class ThinkingPattern
     public double[] Opacity { get; init; }
     public double[] Angle { get; init; }
     public double[] Tint { get; init; }
+    public override string ToString() => Name;
 }
 
 public sealed class ThinkingDot

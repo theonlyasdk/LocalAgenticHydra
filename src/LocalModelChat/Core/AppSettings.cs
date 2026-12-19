@@ -15,7 +15,7 @@ public sealed class AppSettings
     public List<string> ServerModels { get; set; } = new();
     public string ModelRoot { get; set; } = "";
     public string TunedModelPath { get; set; } = "";
-    public int ReplyTokens { get; set; } = 2048;
+    public int ReplyTokens { get; set; } = 4096;
     public string Temperature { get; set; } = "";
     public bool AutoTitles { get; set; } = true;
     public bool TokenFade { get; set; } = true;
@@ -28,7 +28,20 @@ public sealed class AppSettings
     public string ThinkingEffort { get; set; } = "Medium";
     public string SendShortcut { get; set; } = "Enter";
     public bool ThinkingRandom { get; set; } = true;
+    public bool ExpandThinking { get; set; }
     public string ThinkingPattern { get; set; } = "tap";
+    public string ToolCallDensity { get; set; } = "Standard";
+    public string ToolPermissionMode { get; set; } = "Ask";
+    public bool EnableShellTool { get; set; }
+    public string ToolProfile { get; set; } = "Full";
+    public int ShellTimeoutSeconds { get; set; } = 20;
+    public string GlobalInstructions { get; set; } = "";
+    public double MessageFontSize { get; set; } = 14.0;
+    public double CodeFontSize { get; set; } = 12.5;
+    public bool FlatAssistantLayout { get; set; }
+    public bool AutoContinueTruncated { get; set; }
+    public string LastConversationId { get; set; } = "";
+    public bool WorkspaceDrawerOpen { get; set; }
     public string DefaultContext { get; set; } = "";
     public string DefaultThreads { get; set; } = "";
     public string DefaultBatch { get; set; } = "";
@@ -62,7 +75,20 @@ public sealed class AppSettings
         ThinkingEffort = ThinkingEffort,
         SendShortcut = SendShortcut,
         ThinkingRandom = ThinkingRandom,
+        ExpandThinking = ExpandThinking,
         ThinkingPattern = ThinkingPattern,
+        ToolCallDensity = ToolCallDensity,
+        ToolPermissionMode = ToolPermissionMode,
+        EnableShellTool = EnableShellTool,
+        ToolProfile = ToolProfile,
+        ShellTimeoutSeconds = ShellTimeoutSeconds,
+        GlobalInstructions = GlobalInstructions,
+        MessageFontSize = MessageFontSize,
+        CodeFontSize = CodeFontSize,
+        FlatAssistantLayout = FlatAssistantLayout,
+        AutoContinueTruncated = AutoContinueTruncated,
+        LastConversationId = LastConversationId,
+        WorkspaceDrawerOpen = WorkspaceDrawerOpen,
         DefaultContext = DefaultContext,
         DefaultThreads = DefaultThreads,
         DefaultBatch = DefaultBatch,

@@ -29,17 +29,54 @@ public partial class ChatWindow : Window
     private readonly ChatInfoController _info;
     private readonly ChatPromptPopupController _prompts;
     private readonly ChatQuoteController _quote;
+    private readonly ChatSettingsController _settingsPopup;
     private readonly ChatStreamingController _stream = new();
+    private ChatAttachmentsController _attachments;
+    private WorkspaceDrawerController _workspace;
+    private ToolApprovalBanner _approval;
+    private SlashCommandController _slash;
+    private MessageQueueController _msgQueue;
+    private string _forceNextQueuedConvId;
+    private string _forceNextQueuedId;
+    private readonly HashSet<string> _touchedFiles = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ObservableCollection<Conversation> _filteredHistory = new();
+    private List<int> _findHits = [];
+    private int _findIdx = -1;
+    private int _jumpIdx = -1;
+    private int _recallIdx = -1;
+    private bool _loadingDraft;
+    private long _lastStreamSaveTick;
+    private bool _scrollQueued;
     private readonly ThinkingView _thinking = ThinkingPatterns.CreateView();
     private readonly DispatcherTimer _queueTimer = new() { Interval = TimeSpan.FromMilliseconds(100) };
     private readonly DispatcherTimer _visualTimer = new() { Interval = TimeSpan.FromMilliseconds(17) };
 
     private ThinkingPattern _waitPattern;
+    private StackPanel _activeWaitSlot;
+    private long _lastWaitWordTick;
+    private static readonly string[] WaitWords =
+    [
+        "Working...", "Thinking...", "Discombobulating...", "Pondering...", "Synthesizing...",
+        "Percolating...", "Ruminating...", "Untangling...", "Calibrating...", "Concocting...",
+        "Brewing...", "Conjuring...", "Assembling...", "Decoding...", "Brainstorming...",
+        "Noodling...", "Finessing...", "Tinkering...", "Orchestrating...", "Extrapolating...",
+        "Daydreaming...", "Spelunking...", "Alchemizing...", "Weaving...", "Crystallizing...",
+        "Distilling...", "Improvising...", "Harmonizing...", "Illuminating...", "Musing...",
+        "Contemplating...", "Polishing...", "Refracting...", "Architecting...", "Bamboozling...",
+        "Combobulating...", "Defragmenting...", "Enchanting...", "Fathoming...", "Gesticulating...",
+        "Incubating...", "Juggling...", "Knitpicking...", "Levitating...", "Marinating...",
+        "Navigating...", "Oscillating...", "Philosophizing...", "Quantizing...", "Rewiring...",
+        "Scaffolding...", "Transmuting...", "Unraveling...", "Wrangling...", "Zooming..."
+    ];
     private ReplyUiHandle _pendingReply;
     private bool _canSave = true;
     private string _storageError = "";
     private bool _followBottom = true;
+    private sealed record PermissionOption(string Id, string Label, Geometry IconGeometry, string Tip, Brush ColorBrush);
+
     private bool _refreshing;
+    private double _bubbleRenderedH = double.NaN;
+    private FrameworkElement _interpBubble;
     private bool _pendingStart;
     private bool _settingModel;
     private bool _closing;
@@ -58,7 +95,7 @@ public partial class ChatWindow : Window
         SmoothScroll.Attach(this);
         Icon = launcher.Icon;
         Tag = ChatTitle;
-        ChatWaiting.Child = _thinking.Root;
+        ChatWaitAnim.Child = _thinking.Root;
 
         _virt = new ChatVirtualizer(ChatMessages, ChatScroll, (turn, pop) =>
         {
@@ -70,16 +107,66 @@ public partial class ChatWindow : Window
         _prompts = new ChatPromptPopupController(this);
         _quote = new ChatQuoteController(this, ChatQuotePopup);
         _quote.Attach();
+        _settingsPopup = new ChatSettingsController(this, densityChanged =>
+        {
+            ChatThinkingPicker.SelectedItem = App.Settings.ThinkingEffort is "Off" or "Low" or "Medium" or "High"
+                ? App.Settings.ThinkingEffort : "Medium";
+            if (densityChanged)
+            {
+                _virt.Clear();
+                if (CurrentConversation != null) ShowConversation(CurrentConversation);
+            }
+            UpdateControls();
+        });
 
         var (chats, canSave, err) = ChatStore.Load();
         foreach (var c in chats) _history.Add(c);
         _canSave = canSave;
         _storageError = err;
-        ChatList.ItemsSource = _history;
+        ChatList.ItemsSource = _filteredHistory;
+
+        _attachments = new ChatAttachmentsController(this, ChatAttachmentChips, ChatMentionPopup, ChatMentionList, ActiveWorkspaceRoot);
+        _workspace = new WorkspaceDrawerController(this, ChatWorkspacePanel, ChatWorkspaceRootLabel, ChatWorkspaceFileList,
+            ActiveWorkspaceRoot, () => _touchedFiles, path => _attachments.AttachPaths([path]));
+        _approval = new ToolApprovalBanner(ChatApprovalBanner, ApprovalIconBadge, ApprovalTitle, ApprovalDetail,
+            ApprovalAllowOnceBtn, ApprovalAllowChatBtn, ApprovalAutoWsBtn, ApprovalDenyBtn, () =>
+            {
+                var next = App.Settings.Clone();
+                next.ToolPermissionMode = "WorkspaceAuto";
+                try { SettingsStore.Save(next); App.Settings = next; PopulatePermissionPicker(); }
+                catch (Exception ex) { AppPaths.Log($"Could not switch permission mode: {ex.Message}", "Warning"); }
+            });
+        _slash = new SlashCommandController(ChatDraft, ChatSlashPopup, ChatSlashList,
+        [
+            new("new", "Start a new conversation", "message-square-plus", () => NewChat_OnClick(null, null)),
+            new("compact", "Compact earlier history into a summary", "history", () => CompactHistory_OnClick(null, null)),
+            new("workspace", "Toggle workspace explorer (Ctrl+E)", "folder-open", () => WorkspaceButton_OnClick(null, null)),
+            new("prompt", "View system prompt & memories", "shield-check", OpenSystemPromptViewer),
+            new("checkpoints", "Browse & revert file checkpoints", "undo-2", () => CheckpointsDialog.Show(this, ActiveWorkspaceRoot())),
+            new("export", "Export conversation (MD/JSON/HTML)", "download", () => Export_OnClick(null, null)),
+            new("info", "Toggle chat information panel", "info", () => InfoButton_OnClick(null, null)),
+            new("shortcuts", "Show keyboard shortcuts (Ctrl+/)", "keyboard", () => ShortcutController.ShowCheatSheet(this)),
+            new("palette", "Open command palette (Ctrl+K)", "command", OpenCommandPalette)
+        ]);
+        _msgQueue = new MessageQueueController(
+            ChatQueuePanel, ChatQueueHeader, ChatQueueCount, ChatQueueSubtitle, ChatQueueChevron,
+            ChatQueueScroller, ChatQueueList, FindResource("ChatIconButton") as Style,
+            OnQueueSendNow, OnQueueEdit, OnQueueDelete);
+        MarkdownParser.WorkspaceRootProvider = ActiveWorkspaceRoot;
+        MarkdownParser.ExpandThinking = App.Settings.ExpandThinking;
+        MarkdownParser.ToolNoticeHandler = (_, msg) => Dispatcher.BeginInvoke(() => ChatFeedback.Text = msg);
+        MarkdownParser.HtmlPreviewHandler = (code, lang) => Dispatcher.BeginInvoke(() => FilePreviewWindow.OpenSnippet(this, code, lang));
+        MarkdownParser.DiffViewerHandler = (cpId, rel, root) => Dispatcher.BeginInvoke(() => DiffViewerWindow.Open(this, cpId, rel, root));
+        FilePreviewWindow.SendErrorsToAiHandler = msg => Dispatcher.BeginInvoke(() => { ChatDraft.Text = msg; ChatDraft.Focus(); ChatDraft.CaretIndex = msg.Length; });
+        ApplySidebarFilter();
 
         AttachHandlers();
         PositionBesideLauncher();
-        ShowConversation(null);
+        var restore = !string.IsNullOrEmpty(App.Settings.LastConversationId)
+            ? _history.FirstOrDefault(c => c.Id == App.Settings.LastConversationId)
+            : null;
+        ShowConversation(restore);
+        if (App.Settings.WorkspaceDrawerOpen) _workspace.SetVisible(true);
         _queueTimer.Start();
         Animations.WindowFadeIn(this);
         Loaded += (_, _) => ChatDraft.Focus();
@@ -89,7 +176,7 @@ public partial class ChatWindow : Window
     {
         var busy = _stream.IsBusy;
         var target = _launcher.GetChatTarget();
-        SetWaiting(busy && _stream.Active?.Reply == null && !_stream.Active!.Cts.IsCancellationRequested);
+        SetWaiting(busy && _stream.Active?.Conv == CurrentConversation && !_stream.Active!.Cts.IsCancellationRequested);
         ChatModel.Text = target?.Name ?? (_launcher.Server.Server != null ? "Model is loading" : "Start a server in Local Model Chat to send messages");
 
         var mode = busy ? "Stop reply" : _pendingStart ? "Cancel queued message" : "Send";
@@ -103,15 +190,35 @@ public partial class ChatWindow : Window
             AutomationProperties.SetName(ChatSend, mode);
         }
         var starting = App.Settings.ChatServer == "Local" && _launcher.Server.Server != null && !_launcher.Server.Ready;
+        var isEmpty = CurrentConversation == null;
+        if (isEmpty && starting)
+        {
+            var modelName = _launcher.Server.ActiveModel?.Name ?? _launcher.SelectedModel?.Name ?? "model";
+            ChatLoadingTitle.Text = $"Loading {modelName}...";
+            ChatLoadingHint.Text = _pendingStart
+                ? "Your message will send automatically when the model is ready."
+                : "Starting local server...";
+            ChatLoading.Visibility = Visibility.Visible;
+            ChatEmpty.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            ChatLoading.Visibility = Visibility.Collapsed;
+            ChatEmpty.Visibility = isEmpty ? Visibility.Visible : Visibility.Collapsed;
+        }
         ChatSend.IsEnabled = busy ? !_stream.Active!.Cts.IsCancellationRequested
             : !starting && (_pendingStart || ((target != null || App.Settings.ChatServer == "Local") && !string.IsNullOrWhiteSpace(ChatDraft.Text)));
         NewChat.IsEnabled = true;
         ChatList.IsEnabled = true;
-        ChatDraft.IsReadOnly = busy || _pendingStart || starting;
+        ChatDraft.IsReadOnly = _pendingStart || starting;
         ChatDraft.IsEnabled = !starting;
-        if (starting && !busy && !_pendingStart) ChatFeedback.Text = "Model is starting...";
+        if (busy && !string.IsNullOrWhiteSpace(ChatDraft.Text))
+            ChatFeedback.Text = $"Press {key} to queue message.";
+        else if (starting && !busy && !_pendingStart)
+            ChatFeedback.Text = "Model is starting...";
         ChatInfoButton.IsEnabled = CurrentConversation != null;
         ChatExport.IsEnabled = !busy && CurrentConversation?.Messages.Count > 0;
+        _msgQueue?.Refresh(busy && _stream.Active?.Conv == CurrentConversation);
         UpdateModelPicker();
     }
 
@@ -122,6 +229,7 @@ public partial class ChatWindow : Window
         ChatThinkingPicker.ItemsSource = new[] { "Off", "Low", "Medium", "High" };
         ChatThinkingPicker.SelectedItem = App.Settings.ThinkingEffort is "Off" or "Low" or "Medium" or "High"
             ? App.Settings.ThinkingEffort : "Medium";
+        PopulatePermissionPicker();
         ChatMessages.AddHandler(ButtonBase.ClickEvent, new RoutedEventHandler((_, e) =>
         {
             if (e.OriginalSource is not Button { Tag: MessageTag { Action: "copy" } tag } copyBtn) return;
@@ -138,11 +246,17 @@ public partial class ChatWindow : Window
         ChatList.AddHandler(ButtonBase.ClickEvent, new RoutedEventHandler((_, e) =>
         {
             if (e.OriginalSource is not Button { Tag: string act, DataContext: Conversation conv }) return;
-            if (act != "rename" && act != "delete") return;
+            if (act != "rename" && act != "delete" && act != "pin") return;
             e.Handled = true;
             try
             {
-                if (act == "rename")
+                if (act == "pin")
+                {
+                    conv.Pinned = !conv.Pinned;
+                    ApplySidebarFilter();
+                    SaveHistoryAsync();
+                }
+                else if (act == "rename")
                 {
                     if (!_stream.IsBusy) RenameConversation(conv);
                 }
@@ -239,6 +353,20 @@ public partial class ChatWindow : Window
             _queueTimer.Stop();
             _visualTimer.Stop();
             if (ChatSidebar.ActualWidth > 0) _savedSidebarWidth = ChatSidebar.ActualWidth;
+            var active = _stream.Active;
+            if (active?.Conv != null)
+            {
+                active.Conv.IsGenerating = false;
+                if (active.Turn != null && !active.Conv.Messages.Contains(active.Turn) &&
+                    (!string.IsNullOrEmpty(active.Turn.Content) || !string.IsNullOrEmpty(active.Turn.Reasoning) || active.Received.Length > 0))
+                {
+                    if (active.Received.Length > 0)
+                        active.Turn.Content = ChatStreamingController.ApplyFinalToolPayloads(active.Received.ToString(), active.FinalToolPayloads);
+                    active.Conv.Messages.Add(active.Turn);
+                }
+            }
+            SaveHistoryNow();
+            _workspace?.Dispose();
             _stream.DisposeAll();
             _virt.Clear();
         };
@@ -273,6 +401,7 @@ public partial class ChatWindow : Window
     private void ShowConversation(Conversation conv)
     {
         CurrentConversation = conv;
+        ClearBubbleHeightInterp();
         _quote.Hide();
         _stream.ClearReveal();
         ChatTitle.Text = conv?.Title ?? "New chat";
@@ -285,23 +414,79 @@ public partial class ChatWindow : Window
         else if (ChatInfoPanel.Visibility == Visibility.Visible) _info.Update(conv);
         else _info.UpdateContext(conv);
         _virt.SetTurns(conv?.Messages, conv);
+        if (conv != null && conv == _stream.Active?.Conv && _stream.Active.Turn != null)
+        {
+            _virt.AddTurn(_stream.Active.Turn, false);
+            _stream.Active.Reply = _pendingReply;
+            if (_stream.Active.Turn.Reasoning != null && _stream.Active.Reply.ThinkPanel != null &&
+                (_stream.Active.IsThinking || _stream.Active.ThoughtDone))
+            {
+                _stream.Active.Reply.ThinkPanel.Visibility = Visibility.Visible;
+                _stream.Active.Reply.ThinkBody.Text = _stream.Active.Reasoning.ToString();
+            }
+            if (_stream.Active.Shown.Length > 0)
+            {
+                var snapshot = ChatStreamingController.ApplyFinalToolPayloads(
+                    _stream.Active.Shown.ToString(), _stream.Active.FinalToolPayloads);
+                if (_stream.Active.Reply?.TextControl is RichTextBox rtb)
+                {
+                    rtb.Document = MessageRenderer.BuildDocument(snapshot);
+                    rtb.MaxWidth = MarkdownParser.EstimateMaxWidth(snapshot);
+                    _stream.Active.CommittedLen = 0;
+                    _stream.Active.CommittedBlocks = 0;
+                    _stream.Active.ActiveRun = null;
+                    _stream.Active.Reply.CopyButton.IsEnabled = true;
+                }
+            }
+        }
         ChatEmpty.Visibility = conv != null ? Visibility.Collapsed : Visibility.Visible;
         ChatFeedback.Text = _storageError;
-        ChatDraft.Clear();
+        _loadingDraft = true;
+        try { ChatDraft.Text = conv?.Draft ?? ""; ChatDraft.CaretIndex = ChatDraft.Text.Length; }
+        finally { _loadingDraft = false; }
+        _recallIdx = -1;
+        _findHits.Clear();
+        _findIdx = -1;
+        _jumpIdx = -1;
+        _attachments?.Clear();
+        ChatRetryBanner.Visibility = Visibility.Collapsed;
+        UpdateCompactBanner(conv);
+        UpdateFollowUpBar(conv);
+        _msgQueue?.ShowConversation(conv?.Id, _stream.IsBusy && _stream.Active?.Conv == conv);
+        if (_workspace?.IsOpen == true) _workspace.Refresh();
+        if (conv != null && !string.Equals(App.Settings.LastConversationId, conv.Id, StringComparison.Ordinal))
+        {
+            var next = App.Settings.Clone();
+            next.LastConversationId = conv.Id;
+            try { SettingsStore.Save(next); App.Settings = next; } catch { }
+        }
         ScrollToBottom();
         UpdateControls();
     }
 
-    private void SendDraft()
+    private void SendDraft(string overrideText = null, string extraHiddenCtx = null, string extraDispNote = null)
     {
         if (_stream.IsBusy || _pendingStart) return;
-        var text = ChatDraft.Text.Trim();
-        if (text.Length == 0) return;
+        var text = (overrideText ?? ChatDraft.Text).Trim();
+        var (hiddenCtx, dispNote) = overrideText == null ? _attachments.ConsumeAttachments() : (extraHiddenCtx ?? "", extraDispNote ?? "");
+        if (text.Length == 0 && hiddenCtx.Length == 0) return;
+        if (text.Length == 0) text = $"Review attached file(s): {dispNote}";
+        else if (dispNote.Length > 0) text = $"{text}\n\n{dispNote}";
 
         var target = _launcher.GetChatTarget();
         if (target == null)
         {
-            if (App.Settings.ChatServer == "Local") RequestStartup();
+            if (App.Settings.ChatServer == "Local")
+            {
+                // Preserve override prompts (e.g. follow-up chips) so _queueTimer sends them once the model is ready.
+                if (overrideText != null)
+                {
+                    _loadingDraft = true;
+                    try { ChatDraft.Text = text; ChatDraft.CaretIndex = text.Length; }
+                    finally { _loadingDraft = false; }
+                }
+                RequestStartup();
+            }
             return;
         }
 
@@ -309,40 +494,53 @@ public partial class ChatWindow : Window
         {
             var title = string.Join(" ", text.Split((char[])null, StringSplitOptions.RemoveEmptyEntries));
             if (title.Length > 48) title = title[..48] + "...";
-            CurrentConversation = new Conversation { Title = title, TitleMode = "pending" };
+            CurrentConversation = new Conversation { Title = title, TitleMode = "pending", UpdatedAt = DateTimeOffset.Now.ToString("o") };
             _history.Insert(0, CurrentConversation);
+            ApplySidebarFilter();
             ChatList.SelectedItem = CurrentConversation;
         }
 
-        var turn = new ChatTurn { Role = "user", Content = text, CreatedAt = DateTimeOffset.Now.ToString("o") };
+        var turn = new ChatTurn
+        {
+            TurnId = Guid.NewGuid().ToString("N"),
+            Role = "user",
+            Content = text,
+            HiddenContext = string.IsNullOrEmpty(hiddenCtx) ? null : hiddenCtx,
+            CreatedAt = DateTimeOffset.Now.ToString("o")
+        };
         CurrentConversation.Messages.Add(turn);
-        ChatDraft.Clear();
+        CurrentConversation.Draft = "";
+        CurrentConversation.UpdatedAt = turn.CreatedAt;
+        _loadingDraft = true;
+        try { ChatDraft.Clear(); }
+        finally { _loadingDraft = false; }
+        _recallIdx = -1;
         ChatEmpty.Visibility = Visibility.Collapsed;
+        ChatRetryBanner.Visibility = Visibility.Collapsed;
         _virt.AddTurn(turn, true);
         ScrollToBottom();
         if (ChatInfoPanel.Visibility == Visibility.Visible) _info.Update(CurrentConversation);
         else _info.UpdateContext(CurrentConversation);
         ChatFeedback.Text = "Waiting for the model...";
         SaveHistoryAsync();
+        StartAssistantTurn(target);
+    }
 
+    private void StartAssistantTurn(ChatTarget target)
+    {
+        if (CurrentConversation == null || target == null) return;
         try
         {
+            ChatFollowUpBar.Visibility = Visibility.Collapsed;
             CurrentConversation.IsGenerating = true;
             _stream.StartReply(target, CurrentConversation, (title, msg) =>
             {
+                if (_stream.Active?.Cts.IsCancellationRequested == true) return false;
                 var isFetch = title.Contains("web fetch", StringComparison.OrdinalIgnoreCase);
-                if (isFetch && App.Settings.AllowWebFetch) return true;
-                return Dispatcher.Invoke(() =>
-                {
-                    var res = AppDialog.Show(this, title, msg, "Allow", "Deny", remember: isFetch);
-                    if (isFetch && res.Accepted && res.Remember)
-                    {
-                        var next = App.Settings.Clone();
-                        next.AllowWebFetch = true;
-                        try { SettingsStore.Save(next); App.Settings = next; } catch { }
-                    }
-                    return res.Accepted;
-                });
+                var mode = App.Settings.ToolPermissionMode ?? "Ask";
+                if (isFetch && App.Settings.AllowWebFetch && string.Equals(mode, "Ask", StringComparison.OrdinalIgnoreCase))
+                    return true;
+                return _approval.RequestApproval(title, msg, () => _closing || _stream.Active?.Cts.IsCancellationRequested == true);
             });
             _visualTimer.Start();
         }
@@ -360,6 +558,15 @@ public partial class ChatWindow : Window
         if (job == null) return;
         var viewingJob = CurrentConversation == job.Conv;
         var done = job.Task.IsCompleted;
+
+        if (viewingJob && (ChatWaiting.Visibility == Visibility.Visible || _activeWaitSlot?.Visibility == Visibility.Visible) && Environment.TickCount64 - _lastWaitWordTick >= 2400)
+        {
+            _lastWaitWordTick = Environment.TickCount64;
+            var nextWord = WaitWords[Random.Shared.Next(WaitWords.Length)];
+            if (nextWord == ChatWaitText.Text && WaitWords.Length > 1)
+                nextWord = WaitWords[(Array.IndexOf(WaitWords, nextWord) + 1) % WaitWords.Length];
+            ChatWaitText.Text = nextWord;
+        }
 
         // Drain reasoning stream first so the thinking shimmer and timer start immediately.
         var rAdded = false;
@@ -389,7 +596,7 @@ public partial class ChatWindow : Window
             {
                 _virt.AddTurn(job.Turn, true);
                 job.Reply = _pendingReply;
-                SetWaiting(false);
+                SetWaiting(true);
                 ChatFeedback.Text = "Thinking...";
                 UpdateThinkingVisibility();
             }
@@ -403,10 +610,20 @@ public partial class ChatWindow : Window
                 if (job.Reply.ThinkLabel.Foreground is not LinearGradientBrush)
                     job.Reply.ThinkLabel.Foreground = CreateThinkingShimmerBrush();
             }
-            if (rAdded)
+            if (rAdded && (job.Reply.ThinkBody.Visibility == Visibility.Visible || App.Settings.ExpandThinking))
             {
+                if (App.Settings.ExpandThinking && job.Reply.ThinkBody.Visibility != Visibility.Visible)
+                    job.Reply.ThinkBody.Visibility = Visibility.Visible;
                 job.Reply.ThinkBody.Text = job.Reasoning.ToString();
             }
+        }
+
+        // Crash-safe periodic save of partial streamed output every 4 seconds.
+        if (job.Turn != null && job.Shown.Length > 0 && Environment.TickCount64 - _lastStreamSaveTick >= 4000)
+        {
+            _lastStreamSaveTick = Environment.TickCount64;
+            job.Turn.Content = job.Shown.ToString();
+            SaveHistoryAsync();
         }
 
         var delta = _stream.DrainVisibleDelta(done);
@@ -440,7 +657,7 @@ public partial class ChatWindow : Window
                 {
                     _virt.AddTurn(job.Turn, true);
                     job.Reply = _pendingReply;
-                    SetWaiting(false);
+                    SetWaiting(true);
                     ChatFeedback.Text = "Generating reply...";
                 }
             }
@@ -448,7 +665,11 @@ public partial class ChatWindow : Window
             else job.Shown.Append(delta);
         }
 
+        if (viewingJob && job.Reply != null && !done) StepBubbleHeight(job.Reply);
+
         if (!done || job.ShownLen < job.Received.Length || !job.ReasoningQueue.IsEmpty) return;
+
+        ClearBubbleHeightInterp();
 
         if (job.IsThinking)
         {
@@ -460,6 +681,8 @@ public partial class ChatWindow : Window
         {
             job.Turn.Reasoning = job.Reasoning.ToString();
             job.Turn.ThoughtSeconds = job.ThinkClock.Elapsed.TotalSeconds;
+            job.ToolStats.Total++;
+            job.ToolStats.Ok++;
             if (viewingJob && job.Reply?.ThinkLabel != null)
             {
                 job.Reply.ThinkLabel.Foreground = MarkdownParser.GetBrush("#8EA0B5");
@@ -476,7 +699,12 @@ public partial class ChatWindow : Window
 
         if (job.Turn != null && job.Conv != null)
         {
-            job.Turn.Content = job.Received.ToString();
+            job.Turn.TurnId = job.TurnId;
+            job.Turn.ToolStats = job.ToolStats.Total > 0 ? job.ToolStats : null;
+            job.Turn.TruncatedByLength = job.TruncatedByLength;
+            foreach (var tf in job.TouchedFiles) _touchedFiles.Add(tf);
+            job.Turn.Content = ChatStreamingController.ApplyFinalToolPayloads(job.Received.ToString(), job.FinalToolPayloads);
+            job.Conv.UpdatedAt = DateTimeOffset.Now.ToString("o");
             var tot = job.Metrics.TotalTokens ??
                 (job.Metrics.InputTokens.HasValue && job.Metrics.CompletionTokens.HasValue
                     ? job.Metrics.InputTokens + job.Metrics.CompletionTokens : null);
@@ -489,6 +717,7 @@ public partial class ChatWindow : Window
             };
             job.Turn.ContextLimit = job.Target.ContextLimit;
             job.Turn.ContextSource = job.Target.ContextSource;
+            job.Turn.ElapsedSeconds = Math.Max(0.1, job.Clock.Elapsed.TotalSeconds);
             job.Turn.TokensPerSecond = job.Metrics.TokensPerSecond;
             if (job.Turn.TokensPerSecond <= 0)
             {
@@ -503,6 +732,7 @@ public partial class ChatWindow : Window
             }
             if (viewingJob && job.Reply != null)
             {
+                if (job.Turn.ElapsedSeconds > 0) AddElapsedBadge(job.Reply.RatePanel, job.Turn);
                 if (job.Turn.TokensPerSecond > 0) AddRateBadge(job.Reply.RatePanel, job.Turn);
                 _stream.FinalizeControl(job.Reply, job.Turn.Content);
                 _virt.UpdateTurnHeight(job.Reply.Root);
@@ -510,6 +740,13 @@ public partial class ChatWindow : Window
                 else _info.UpdateContext(job.Conv);
             }
             job.Conv.Messages.Add(job.Turn);
+            if (viewingJob)
+            {
+                ChatRetryBanner.Visibility = job.Turn.TruncatedByLength ? Visibility.Visible : Visibility.Collapsed;
+                UpdateCompactBanner(job.Conv);
+                UpdateFollowUpBar(job.Conv);
+                if (_workspace?.IsOpen == true) _workspace.Refresh();
+            }
             SaveHistoryAsync();
         }
 
@@ -520,9 +757,30 @@ public partial class ChatWindow : Window
         _stream.ClearActive();
         ChatFeedback.Text = string.Join(" ", new[] { errMsg, _storageError }.Where(s => !string.IsNullOrEmpty(s)));
 
-        if (_closing) { Close(); return; }
+        if (_closing) { SaveHistoryNow(); Close(); return; }
+
+        // Auto-send next queued message or fulfill a "Send now" request once the active reply finishes.
+        QueuedMessage nextQueued = null;
+        if (finishedConv != null && !string.IsNullOrEmpty(_forceNextQueuedId) &&
+            string.Equals(_forceNextQueuedConvId, finishedConv.Id, StringComparison.Ordinal))
+        {
+            nextQueued = _msgQueue.TakeById(finishedConv.Id, _forceNextQueuedId);
+            _forceNextQueuedConvId = null;
+            _forceNextQueuedId = null;
+        }
+        else if (errMsg.Length == 0 && finishedConv != null && finishedConv == CurrentConversation)
+        {
+            nextQueued = _msgQueue.Dequeue(finishedConv.Id);
+        }
+
         UpdateControls();
-        ChatDraft.Focus();
+        if (nextQueued != null && finishedConv == CurrentConversation)
+        {
+            SendDraft(nextQueued.Text, nextQueued.HiddenContext, nextQueued.DisplayNote);
+            return;
+        }
+
+        if (IsActive) ChatDraft.Focus();
         if (errMsg.Length == 0 && hadReply && finishedConv != null)
         {
             _stream.StartAutoTitleAsync(finishedConv, finishedTarget, (conv, title) =>
@@ -584,20 +842,24 @@ public partial class ChatWindow : Window
     {
         var isUser = turn.Role == "user";
         var align = isUser ? HorizontalAlignment.Right : HorizontalAlignment.Left;
-        var root = new StackPanel { Margin = isUser ? new Thickness(46, 0, 0, 16) : new Thickness(0, 0, 36, 16) };
+        var root = new StackPanel { Margin = isUser ? new Thickness(56, 0, 0, 16) : new Thickness(0, 0, 28, 16) };
         var bubble = new Border
         {
-            HorizontalAlignment = align,
-            CornerRadius = new CornerRadius(16),
-            Padding = new Thickness(10),
-            Background = MarkdownParser.GetBrush(isUser ? "#25405C" : "#202A36")
+            HorizontalAlignment = isUser ? HorizontalAlignment.Right : HorizontalAlignment.Left,
+            MaxWidth = isUser ? 680 : MessageRenderer.ReadableMaxWidth + 24,
+            CornerRadius = new CornerRadius(14),
+            Padding = new Thickness(isUser ? 13 : 14, isUser ? 9 : 12, isUser ? 13 : 14, isUser ? 9 : 12),
+            Background = MarkdownParser.GetBrush(isUser ? "#25405C" : "#1C2530"),
+            BorderBrush = MarkdownParser.GetBrush(isUser ? "#325374" : "#283647"),
+            BorderThickness = new Thickness(1)
         };
-        var textCtrl = MessageRenderer.CreateMessageControl(turn.Content, isUser);
+        var textCtrl = MessageRenderer.CreateMessageControl(turn.Content, isUser, streaming: !isUser && _stream.Active?.Turn == turn);
         Menus.AttachText((Control)textCtrl, true);
         var surf = new Grid();
         Border thinkPanel = null;
         TextBlock thinkLabel = null;
         TextBox thinkBody = null;
+        StackPanel waitSlot = null;
         if (!isUser)
         {
             var hasThought = !string.IsNullOrEmpty(turn.Reasoning) || turn.ThoughtSeconds > 0;
@@ -605,44 +867,62 @@ public partial class ChatWindow : Window
             {
                 Text = hasThought ? $"Thought for {turn.ThoughtSeconds:0.0}s" : "Thinking...",
                 FontSize = 12,
-                FontWeight = FontWeights.SemiBold,
+                FontWeight = FontWeights.Medium,
                 Foreground = MarkdownParser.GetBrush("#8EA0B5"),
-                Cursor = Cursors.Hand
+                VerticalAlignment = VerticalAlignment.Center
             };
+            var thinkHeader = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Cursor = Cursors.Hand,
+                Background = Brushes.Transparent
+            };
+            thinkHeader.Children.Add(MarkdownParser.CreateThoughtIcon());
+            thinkHeader.Children.Add(thinkLabel);
             thinkBody = new TextBox
             {
                 Style = null,
                 Background = Brushes.Transparent,
                 BorderThickness = new Thickness(0),
-                Padding = new Thickness(8, 6, 4, 2),
-                Margin = new Thickness(0, 4, 0, 0),
+                Padding = new Thickness(22, 4, 4, 2),
+                Margin = new Thickness(0, 2, 0, 0),
                 Foreground = MarkdownParser.GetBrush("#8FA3BA"),
                 FontSize = 12,
                 TextWrapping = TextWrapping.Wrap,
                 IsReadOnly = true,
                 Text = turn.Reasoning ?? "",
-                Visibility = Visibility.Collapsed
+                Visibility = hasThought && App.Settings.ExpandThinking && !string.IsNullOrEmpty(turn.Reasoning) ? Visibility.Visible : Visibility.Collapsed
             };
             var thinkStack = new StackPanel();
-            thinkStack.Children.Add(thinkLabel);
+            thinkStack.Children.Add(thinkHeader);
             thinkStack.Children.Add(thinkBody);
             thinkPanel = new Border
             {
-                BorderBrush = MarkdownParser.GetBrush("#2E4257"),
-                BorderThickness = new Thickness(2, 0, 0, 0),
-                Padding = new Thickness(8, 2, 0, 2),
-                Margin = new Thickness(0, 0, 0, 8),
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(0, 2, 0, 2),
+                Margin = new Thickness(0, 0, 0, 4),
                 Child = thinkStack,
                 Visibility = hasThought ? Visibility.Visible : Visibility.Collapsed
             };
-            thinkLabel.MouseLeftButtonUp += (_, _) =>
+            thinkHeader.PreviewMouseLeftButtonDown += (_, e) =>
             {
+                var show = thinkBody.Visibility != Visibility.Visible;
+                if (show && _stream.Active?.Turn == turn)
+                    thinkBody.Text = _stream.Active.Reasoning.ToString();
                 if (string.IsNullOrEmpty(thinkBody.Text)) return;
-                thinkBody.Visibility = thinkBody.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+                thinkBody.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+                e.Handled = true;
+            };
+            waitSlot = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Margin = new Thickness(0, 6, 0, 0),
+                Visibility = Visibility.Collapsed
             };
             var wrap = new StackPanel();
             wrap.Children.Add(thinkPanel);
             wrap.Children.Add(textCtrl);
+            wrap.Children.Add(waitSlot);
             surf.Children.Add(wrap);
         }
         else
@@ -672,6 +952,7 @@ public partial class ChatWindow : Window
         }
 
         var rate = new StackPanel { Orientation = Orientation.Horizontal };
+        if (turn.ElapsedSeconds > 0) AddElapsedBadge(rate, turn);
         if (turn.TokensPerSecond > 0) AddRateBadge(rate, turn);
         details.Children.Add(rate);
 
@@ -686,16 +967,70 @@ public partial class ChatWindow : Window
         };
         AutomationProperties.SetName(copy, "Copy message");
         details.Children.Add(copy);
+
+        // Quick lifecycle action buttons with Lucide icons & crisp compact style.
+        var turnBtnStyle = FindResource("TurnActionButton") as Style;
+        Button MakeTurnBtn(string iconName, string label, string tip, Action onClick, string iconHex = "#8EA0B5")
+        {
+            var b = new Button
+            {
+                Style = turnBtnStyle,
+                Content = Icons.ButtonLabel(iconName, label, iconHex, 11, 4),
+                ToolTip = tip,
+                Margin = new Thickness(2, 0, 0, 0)
+            };
+            b.Click += (_, _) => onClick();
+            return b;
+        }
+        if (isUser)
+            details.Children.Add(MakeTurnBtn("pencil", "Edit", "Edit and resend message", () => BeginEditUserTurn(turn)));
+        else
+            details.Children.Add(MakeTurnBtn("refresh-cw", "Retry", "Regenerate reply", () => RegenerateTurn(turn)));
+        details.Children.Add(MakeTurnBtn("git-branch", "Fork", "Branch conversation from here", () => ForkFromTurn(turn)));
+        if (!isUser && turn.ToolStats is { Total: > 0 })
+        {
+            var ts = turn.ToolStats;
+            var summaryTxt = $"{ts.Total} {(ts.Total == 1 ? "tool" : "tools")}" +
+                (ts.FilesCreated > 0 ? $" · {ts.FilesCreated} created" : "") +
+                (ts.FilesEdited > 0 ? $" · {ts.FilesEdited} edited" : "") +
+                (ts.Failed > 0 ? $" · {ts.Failed} err" : "");
+            var toolMeta = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 2, 0) };
+            toolMeta.Children.Add(Icons.Create("zap", 11, ts.Failed > 0 ? "#F59A9A" : "#ACB9CA"));
+            toolMeta.Children.Add(new TextBlock { Text = summaryTxt, FontSize = 11, Foreground = MarkdownParser.GetBrush(ts.Failed > 0 ? "#F59A9A" : "#ACB9CA"), Margin = new Thickness(3, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
+            details.Children.Add(toolMeta);
+            if (!string.IsNullOrEmpty(turn.TurnId) && (ts.FilesCreated > 0 || ts.FilesEdited > 0))
+            {
+                details.Children.Add(MakeTurnBtn("undo-2", "Undo turn", "Revert all file edits from this turn", () =>
+                {
+                    var (ok, fail, sumMsg) = LocalModelChat.Tools.FileCheckpointStore.RevertTurn(turn.TurnId);
+                    ChatFeedback.Text = fail > 0 ? $"Reverted {ok}, failed {fail}." : $"Reverted {ok} file change(s).";
+                    if (_workspace?.IsOpen == true) _workspace.Refresh();
+                    if (fail > 0) AppDialog.Show(this, "Partial revert", sumMsg, kind: DialogKind.Info);
+                }, "#F3C37A"));
+            }
+        }
         root.Children.Add(details);
         root.Tag = tag;
 
         Menus.Attach(root,
         [
-            new() { Label = "Copy message", Enable = _ => !string.IsNullOrEmpty(GetTurnText(turn)), Run = _ =>
+            new() { Label = "Copy clean text", Enable = _ => !string.IsNullOrEmpty(GetTurnText(turn)), Run = _ =>
+            {
+                Clipboard.SetText(ChatStreamingController.StripToolAndThoughtFences(GetTurnText(turn)));
+                ChatFeedback.Text = "Clean text copied.";
+            } },
+            new() { Label = "Copy raw Markdown", Enable = _ => !string.IsNullOrEmpty(GetTurnText(turn)), Run = _ =>
             {
                 Clipboard.SetText(GetTurnText(turn));
-                ChatFeedback.Text = "Message copied.";
-            } }
+                ChatFeedback.Text = "Markdown copied.";
+            } },
+            new() { Label = "Fork conversation here", Enable = _ => !_stream.IsBusy && CurrentConversation != null, Run = _ => ForkFromTurn(turn) },
+            new() { Label = isUser ? "Edit & resend" : "Regenerate reply", Enable = _ => !_stream.IsBusy && CurrentConversation != null, Run = _ =>
+            {
+                if (isUser) BeginEditUserTurn(turn);
+                else RegenerateTurn(turn);
+            } },
+            new() { Label = "Inspect turn JSON", Enable = _ => true, Run = _ => TurnInspectorDialog.Show(this, turn) }
         ]);
         if (pop) Animations.BubblePop(bubble, isUser);
         return new ReplyUiHandle
@@ -709,7 +1044,8 @@ public partial class ChatWindow : Window
             Tag = tag,
             ThinkPanel = thinkPanel,
             ThinkLabel = thinkLabel,
-            ThinkBody = thinkBody
+            ThinkBody = thinkBody,
+            WaitSlot = waitSlot
         };
     }
 
@@ -741,6 +1077,13 @@ public partial class ChatWindow : Window
         grp.Children.Add(Icons.Create(icon, 12, "#ACB9CA"));
         grp.Children.Add(new TextBlock { Margin = new Thickness(3, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, Text = value });
         panel.Children.Add(grp);
+    }
+
+    private static void AddElapsedBadge(StackPanel panel, ChatTurn turn)
+    {
+        var secs = turn.ElapsedSeconds;
+        var lbl = secs >= 60 ? $"{(int)(secs / 60)}m {secs % 60:0.0}s" : $"{secs:0.0}s";
+        AddDetail(panel, "clock-3", lbl, $"Total task time: {secs:0.0}s");
     }
 
     private void AddRateBadge(StackPanel panel, ChatTurn turn)
@@ -809,6 +1152,78 @@ public partial class ChatWindow : Window
         var show = ChatClient.IsThinkingModel(name);
         ChatThinkingPicker.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         ChatThinkingPicker.IsEnabled = !(_stream.IsBusy || _pendingStart);
+    }
+
+    private void StepBubbleHeight(ReplyUiHandle reply)
+    {
+        if (!SystemParameters.ClientAreaAnimation || reply?.Bubble == null || reply.Surface == null) return;
+        var b = reply.Bubble;
+        var padV = b.Padding.Top + b.Padding.Bottom + b.BorderThickness.Top + b.BorderThickness.Bottom;
+        var padH = b.Padding.Left + b.Padding.Right + b.BorderThickness.Left + b.BorderThickness.Right;
+        var availW = Math.Max(120, (b.ActualWidth > 0 ? b.ActualWidth : MessageRenderer.ReadableMaxWidth + 24) - padH);
+        reply.Surface.Measure(new Size(availW, double.PositiveInfinity));
+        var targetH = Math.Ceiling(reply.Surface.DesiredSize.Height + padV);
+        if (targetH <= padV + 2) return;
+
+        if (_interpBubble != b || double.IsNaN(_bubbleRenderedH))
+        {
+            _interpBubble = b;
+            _bubbleRenderedH = b.ActualHeight > 0 ? b.ActualHeight : targetH;
+            b.ClipToBounds = true;
+            return;
+        }
+        var diff = targetH - _bubbleRenderedH;
+        if (Math.Abs(diff) < 0.8)
+        {
+            _bubbleRenderedH = targetH;
+            if (!double.IsNaN(b.Height)) b.Height = double.NaN;
+            return;
+        }
+        _bubbleRenderedH += diff * 0.28;
+        b.Height = _bubbleRenderedH;
+    }
+
+    private void ClearBubbleHeightInterp()
+    {
+        if (_interpBubble != null)
+        {
+            _interpBubble.Height = double.NaN;
+            _interpBubble = null;
+        }
+        _bubbleRenderedH = double.NaN;
+    }
+
+    private void PopulatePermissionPicker()
+    {
+        var modes = new (string Id, string Label, string Icon, string Tip)[]
+        {
+            ("Ask", "Ask", "info", "Ask before editing files or fetching URLs"),
+            ("ReadOnly", "Read Only", "file-search", "Allow reads and web search only; block file writes & downloads"),
+            ("WorkspaceAuto", "Workspace Auto", "folder-open", "Auto-allow file edits in workspace; ask for web"),
+            ("AutoWeb", "Auto Web", "link", "Auto-allow web fetch & download; ask for file edits"),
+            ("Turbo", "Turbo", "gauge", "Allow modifying, creating, or deleting ANY files without prompting")
+        };
+        Icons.EnsureLoaded();
+        var items = new List<PermissionOption>(modes.Length);
+        foreach (var m in modes)
+        {
+            Icons.All.TryGetValue(m.Icon, out var geo);
+            var brush = MarkdownParser.GetBrush(m.Id == "Turbo" ? "#F3C37A" : "#B9C9DC");
+            items.Add(new PermissionOption(m.Id, m.Label, geo, m.Tip, brush));
+        }
+        var cur = App.Settings.ToolPermissionMode ?? "Ask";
+        ChatPermissionPicker.ItemsSource = items;
+        ChatPermissionPicker.SelectedItem = items.FirstOrDefault(x => string.Equals(x.Id, cur, StringComparison.OrdinalIgnoreCase)) ?? items[0];
+    }
+
+    private void ChatPermissionPicker_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (ChatPermissionPicker.SelectedItem is not PermissionOption opt) return;
+        if (string.Equals(App.Settings.ToolPermissionMode, opt.Id, StringComparison.OrdinalIgnoreCase)) return;
+        var next = App.Settings.Clone();
+        next.ToolPermissionMode = opt.Id;
+        try { SettingsStore.Save(next); App.Settings = next; }
+        catch (Exception ex) { AppPaths.Log($"Could not save tool permission mode: {ex.Message}", "Warning"); }
     }
 
     private void ChatThinkingPicker_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -889,17 +1304,56 @@ public partial class ChatWindow : Window
 
     private void SetWaiting(bool visible)
     {
-        var vis = visible ? Visibility.Visible : Visibility.Collapsed;
-        if (ChatWaiting.Visibility == vis) return;
-        if (visible)
+        var targetSlot = visible && _stream.Active?.Conv == CurrentConversation ? _stream.Active?.Reply?.WaitSlot : null;
+        var wasWaiting = ChatWaiting.Visibility == Visibility.Visible || _activeWaitSlot?.Visibility == Visibility.Visible;
+
+        if (!visible)
+        {
+            if (!wasWaiting) return;
+            ThinkingPatterns.Apply(_thinking, _waitPattern ?? ThinkingPatterns.All[0], false);
+            ChatWaiting.Visibility = Visibility.Collapsed;
+            if (_activeWaitSlot != null) { _activeWaitSlot.Visibility = Visibility.Collapsed; _activeWaitSlot = null; }
+            MoveWaitContentTo(ChatWaitStack);
+            return;
+        }
+
+        if (!wasWaiting)
         {
             _waitPattern = App.Settings.ThinkingRandom
                 ? ThinkingPatterns.All.Where(p => p.Id != _waitPattern?.Id).OrderBy(_ => Random.Shared.Next()).First()
                 : ThinkingPatterns.Get(App.Settings.ThinkingPattern);
+            ChatWaitText.Text = WaitWords[Random.Shared.Next(WaitWords.Length)];
+            _lastWaitWordTick = Environment.TickCount64;
         }
-        ThinkingPatterns.Apply(_thinking, _waitPattern ?? ThinkingPatterns.All[0], visible);
-        ChatWaiting.Visibility = vis;
-        if (visible && _followBottom) ScrollToBottom();
+
+        if (targetSlot != null)
+        {
+            if (_activeWaitSlot != targetSlot)
+            {
+                if (_activeWaitSlot != null) _activeWaitSlot.Visibility = Visibility.Collapsed;
+                MoveWaitContentTo(targetSlot);
+                targetSlot.Visibility = Visibility.Visible;
+                _activeWaitSlot = targetSlot;
+            }
+            ChatWaiting.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            if (_activeWaitSlot != null) { _activeWaitSlot.Visibility = Visibility.Collapsed; _activeWaitSlot = null; }
+            MoveWaitContentTo(ChatWaitStack);
+            ChatWaiting.Visibility = Visibility.Visible;
+        }
+
+        ThinkingPatterns.Apply(_thinking, _waitPattern ?? ThinkingPatterns.All[0], true);
+        if (_followBottom) ScrollToBottom();
+    }
+
+    private void MoveWaitContentTo(Panel dest)
+    {
+        if (ChatWaitAnim.Parent is Panel p1 && p1 != dest) p1.Children.Remove(ChatWaitAnim);
+        if (ChatWaitText.Parent is Panel p2 && p2 != dest) p2.Children.Remove(ChatWaitText);
+        if (!dest.Children.Contains(ChatWaitAnim)) dest.Children.Add(ChatWaitAnim);
+        if (!dest.Children.Contains(ChatWaitText)) dest.Children.Add(ChatWaitText);
     }
 
     private void SetTitleRing(bool visible)
@@ -921,7 +1375,7 @@ public partial class ChatWindow : Window
         _refreshing = true;
         try
         {
-            ChatList.Items.Refresh();
+            ApplySidebarFilter();
             ChatList.SelectedItem = CurrentConversation;
             if (CurrentConversation != null && !keepHeader)
             {
@@ -972,9 +1426,11 @@ public partial class ChatWindow : Window
         {
             foreach (var conv in list)
             {
+                _msgQueue?.Clear(conv.Id);
                 _virt.RemoveConversation(conv);
                 _history.Remove(conv);
             }
+            ApplySidebarFilter();
         }
         finally { _refreshing = false; }
         if (deletedCurrent)
@@ -994,7 +1450,7 @@ public partial class ChatWindow : Window
         var dlg = new Microsoft.Win32.SaveFileDialog
         {
             Title = "Export conversation",
-            Filter = "Markdown (*.md)|*.md|JSON (*.json)|*.json",
+            Filter = "Markdown (*.md)|*.md|JSON (*.json)|*.json|HTML transcript (*.html)|*.html",
             DefaultExt = ".md",
             OverwritePrompt = false,
             FileName = fname
@@ -1002,9 +1458,19 @@ public partial class ChatWindow : Window
         if (dlg.ShowDialog(this) != true) return;
         var replace = File.Exists(dlg.FileName);
         if (replace && !AppDialog.Show(this, "Replace chat export?", $"Replace the existing file?\n\n{dlg.FileName}", "Replace", "Cancel").Accepted) return;
-        var asJson = dlg.FilterIndex == 2 || string.Equals(Path.GetExtension(dlg.FileName), ".json", StringComparison.OrdinalIgnoreCase);
-        ChatStore.WriteAtomic(dlg.FileName, ChatStore.ToExport(CurrentConversation, asJson), replace);
+        var ext = Path.GetExtension(dlg.FileName);
+        var asHtml = dlg.FilterIndex == 3 || string.Equals(ext, ".html", StringComparison.OrdinalIgnoreCase);
+        var asJson = !asHtml && (dlg.FilterIndex == 2 || string.Equals(ext, ".json", StringComparison.OrdinalIgnoreCase));
+        var payload = asHtml ? ChatStore.ToHtmlExport(CurrentConversation) : ChatStore.ToExport(CurrentConversation, asJson);
+        ChatStore.WriteAtomic(dlg.FileName, payload, replace);
         ChatFeedback.Text = $"Exported {Path.GetFileName(dlg.FileName)}.";
+    }
+
+    private void SaveHistoryNow()
+    {
+        if (!_canSave) return;
+        try { ChatStore.Save(_history.ToList()); }
+        catch (Exception ex) { _storageError = $"Could not save chats. {ex.Message}"; }
     }
 
     private void SaveHistoryAsync()
@@ -1039,12 +1505,32 @@ public partial class ChatWindow : Window
         t.Start();
     }
 
-    private void ScrollToBottom() { _followBottom = true; ChatScroll.ScrollToEnd(); }
+    private void ScrollToBottom()
+    {
+        _followBottom = true;
+        QueueScrollBottom();
+    }
+
+    private void QueueScrollBottom()
+    {
+        if (_scrollQueued) return;
+        _scrollQueued = true;
+        Dispatcher.BeginInvoke(() =>
+        {
+            _scrollQueued = false;
+            if (!_followBottom) return;
+            SmoothScroll.Cancel(ChatScroll);
+            ChatScroll.ScrollToVerticalOffset(ChatScroll.ScrollableHeight);
+        }, DispatcherPriority.Background);
+    }
 
     private void UpdateJumpButton()
     {
         var avail = ChatScroll.ScrollableHeight > 0 && ChatScroll.ScrollableHeight - ChatScroll.VerticalOffset > 54;
         var vis = avail ? Visibility.Visible : Visibility.Collapsed;
+        var hasMsgs = CurrentConversation?.Messages.Count > 1;
+        ChatJumpPrev.Visibility = hasMsgs ? Visibility.Visible : Visibility.Collapsed;
+        ChatJumpNext.Visibility = hasMsgs ? Visibility.Visible : Visibility.Collapsed;
         if (ChatJumpBottom.Visibility == vis) return;
         ChatJumpBottom.Visibility = vis;
         if (avail)
@@ -1058,9 +1544,11 @@ public partial class ChatWindow : Window
     private void ChatScroll_OnScrollChanged(object sender, ScrollChangedEventArgs e)
     {
         if (e.OriginalSource != ChatScroll) return;
-        if (e.VerticalChange < 0 || (e.VerticalChange != 0 && e.ExtentHeightChange == 0))
-            _followBottom = ChatScroll.ScrollableHeight - ChatScroll.VerticalOffset < 30;
-        if (e.ExtentHeightChange > 0 && _followBottom) ChatScroll.ScrollToEnd();
+        if (e.VerticalChange < -0.5 && e.ExtentHeightChange <= 0.1)
+            _followBottom = ChatScroll.ScrollableHeight - ChatScroll.VerticalOffset < 36;
+        else if (e.VerticalChange != 0 && e.ExtentHeightChange == 0)
+            _followBottom = ChatScroll.ScrollableHeight - ChatScroll.VerticalOffset < 36;
+        if (e.ExtentHeightChange > 0 && _followBottom) QueueScrollBottom();
         if (e.VerticalChange != 0) { _quote.Hide(); _virt.UpdateViewport(); }
         UpdateJumpButton();
     }
@@ -1107,6 +1595,8 @@ public partial class ChatWindow : Window
     }
 
     private void NewChat_OnClick(object sender, RoutedEventArgs e) { ChatList.SelectedIndex = -1; ShowConversation(null); ChatDraft.Focus(); }
+
+    private void ChatSettings_OnClick(object sender, RoutedEventArgs e) => _settingsPopup.Toggle();
     private void ChatList_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_refreshing || ChatList.SelectedItems.Count != 1) return;
@@ -1117,30 +1607,452 @@ public partial class ChatWindow : Window
         if (!ChatContextPopup.IsOpen) _info.UpdateContext(CurrentConversation);
         ChatContextPopup.IsOpen = !ChatContextPopup.IsOpen;
     }
-    private void InfoButton_OnClick(object sender, RoutedEventArgs e) => _info.SetVisible(ChatInfoPanel.Visibility != Visibility.Visible);
+    private void InfoButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        var open = ChatInfoPanel.Visibility != Visibility.Visible;
+        if (open) _workspace?.SetVisible(false);
+        _info.SetVisible(open);
+    }
     private void InfoClose_OnClick(object sender, RoutedEventArgs e) { _info.SetVisible(false); ChatInfoButton.Focus(); }
     private void Export_OnClick(object sender, RoutedEventArgs e) { try { ExportConversation(); } catch (Exception ex) { AppDialog.Show(this, "Could not export chat", ex.Message, kind: DialogKind.Error); } }
     private void JumpBottom_OnClick(object sender, RoutedEventArgs e) => ScrollToBottom();
     private void PlusButton_OnClick(object sender, RoutedEventArgs e) => ChatPlusPopup.IsOpen = !ChatPlusPopup.IsOpen;
+    private void AttachFileItem_OnClick(object sender, RoutedEventArgs e) { ChatPlusPopup.IsOpen = false; _attachments.BrowseAndAttach(); }
     private void PromptLibraryItem_OnClick(object sender, RoutedEventArgs e) { ChatPlusPopup.IsOpen = false; _prompts.Show(); }
     private void PromptSaveDraft_OnClick(object sender, RoutedEventArgs e) => _prompts.SaveDraft();
     private void QuoteButton_OnClick(object sender, RoutedEventArgs e) => _quote.ApplyQuote();
-    private void Draft_OnTextChanged(object sender, TextChangedEventArgs e) => UpdateControls();
+
+    private void Draft_OnTextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (!_loadingDraft && CurrentConversation != null) CurrentConversation.Draft = ChatDraft.Text;
+        _attachments?.UpdateMentions();
+        _slash?.Update();
+        UpdateControls();
+    }
 
     private void Draft_OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (_slash?.HandleKey(e) == true) return;
+        if (_attachments?.HandleMentionKey(e) == true) return;
+        if (e.Key == Key.Up && string.IsNullOrEmpty(ChatDraft.Text) && CurrentConversation != null)
+        {
+            var users = CurrentConversation.Messages.Where(m => m.Role == "user").ToList();
+            if (users.Count > 0)
+            {
+                _recallIdx = _recallIdx < 0 ? users.Count - 1 : Math.Max(0, _recallIdx - 1);
+                _loadingDraft = true;
+                try { ChatDraft.Text = users[_recallIdx].Content; ChatDraft.CaretIndex = ChatDraft.Text.Length; }
+                finally { _loadingDraft = false; }
+                e.Handled = true;
+                return;
+            }
+        }
         var want = App.Settings.SendShortcut == "Ctrl+Enter" ? ModifierKeys.Control : ModifierKeys.None;
         if (e.Key == Key.Return && Keyboard.Modifiers == want)
         {
             e.Handled = true;
-            if (!_stream.IsBusy && ChatSend.IsEnabled) SendDraft();
+            if (_stream.IsBusy)
+            {
+                EnqueueDraft();
+                return;
+            }
+            if (ChatSend.IsEnabled) SendDraft();
         }
+    }
+
+    private void EnqueueDraft()
+    {
+        if (CurrentConversation == null) return;
+        var text = ChatDraft.Text.Trim();
+        var (hiddenCtx, dispNote) = _attachments.ConsumeAttachments();
+        var item = _msgQueue.Enqueue(CurrentConversation.Id, text, hiddenCtx, dispNote);
+        if (item == null) return;
+        _loadingDraft = true;
+        try { ChatDraft.Clear(); }
+        finally { _loadingDraft = false; }
+        CurrentConversation.Draft = "";
+        ChatFeedback.Text = $"Queued message ({_msgQueue.Count(CurrentConversation.Id)} pending).";
+    }
+
+    private void OnQueueSendNow(QueuedMessage item)
+    {
+        if (CurrentConversation == null || item == null) return;
+        if (!_stream.IsBusy)
+        {
+            var taken = _msgQueue.TakeById(CurrentConversation.Id, item.Id);
+            if (taken != null) SendDraft(taken.Text, taken.HiddenContext, taken.DisplayNote);
+            return;
+        }
+        _msgQueue.MoveToFront(CurrentConversation.Id, item.Id);
+        _forceNextQueuedConvId = CurrentConversation.Id;
+        _forceNextQueuedId = item.Id;
+        _approval?.CancelPending();
+        _stream.Active?.Cts.Cancel();
+        ChatFeedback.Text = "Stopping reply to send queued message...";
+        UpdateControls();
+    }
+
+    private void OnQueueEdit(QueuedMessage item)
+    {
+        if (CurrentConversation == null || item == null) return;
+        if (string.IsNullOrWhiteSpace(ChatDraft.Text) && string.IsNullOrEmpty(item.HiddenContext))
+        {
+            var taken = _msgQueue.TakeById(CurrentConversation.Id, item.Id);
+            if (taken == null) return;
+            _loadingDraft = true;
+            try { ChatDraft.Text = taken.Text; ChatDraft.CaretIndex = taken.Text.Length; }
+            finally { _loadingDraft = false; }
+            ChatDraft.Focus();
+            ChatFeedback.Text = "Editing queued message.";
+        }
+        else
+        {
+            var res = AppDialog.Show(this, "Edit queued message", "", "Save", "Cancel", inputLabel: "Message", value: item.Text, inputLimit: 8000);
+            if (res.Accepted && !string.IsNullOrWhiteSpace(res.Text))
+                _msgQueue.ReplaceText(CurrentConversation.Id, item.Id, res.Text);
+        }
+    }
+
+    private void OnQueueDelete(QueuedMessage item)
+    {
+        if (CurrentConversation == null || item == null) return;
+        _msgQueue.TakeById(CurrentConversation.Id, item.Id);
+        if (string.Equals(_forceNextQueuedId, item.Id, StringComparison.Ordinal))
+        {
+            _forceNextQueuedConvId = null;
+            _forceNextQueuedId = null;
+        }
+        ChatFeedback.Text = "Removed queued message.";
     }
 
     private void Send_OnClick(object sender, RoutedEventArgs e)
     {
-        if (_stream.IsBusy) { _stream.Active!.Cts.Cancel(); ChatFeedback.Text = "Stopping reply..."; UpdateControls(); }
+        if (_stream.IsBusy) { _approval?.CancelPending(); _stream.Active!.Cts.Cancel(); ChatFeedback.Text = "Stopping reply..."; UpdateControls(); }
         else if (_pendingStart) { _pendingStart = false; ChatFeedback.Text = "Queued message cancelled. Your draft is still here."; UpdateControls(); }
         else SendDraft();
+    }
+
+    private string ActiveWorkspaceRoot() =>
+        string.IsNullOrWhiteSpace(App.Settings.ToolsWorkspace) ? AppPaths.WorkspaceDir : App.Settings.ToolsWorkspace;
+
+    private void ApplySidebarFilter()
+    {
+        var q = ChatSidebarSearch?.Text?.Trim() ?? "";
+        var list = _history
+            .Where(c => string.IsNullOrEmpty(q) ||
+                        c.Title.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                        c.Messages.Any(m => !string.IsNullOrEmpty(m.Content) && m.Content.Contains(q, StringComparison.OrdinalIgnoreCase)))
+            .OrderByDescending(c => c.Pinned)
+            .ToList();
+        _refreshing = true;
+        try
+        {
+            if (_filteredHistory.SequenceEqual(list)) return;
+            _filteredHistory.Clear();
+            foreach (var c in list) _filteredHistory.Add(c);
+            ChatList.SelectedItem = CurrentConversation;
+        }
+        finally { _refreshing = false; }
+    }
+
+    private void SidebarSearch_OnTextChanged(object sender, TextChangedEventArgs e) => ApplySidebarFilter();
+
+    private void WorkspaceButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        var open = !_workspace.IsOpen;
+        if (open) _info.SetVisible(false);
+        _workspace.SetVisible(open);
+        var next = App.Settings.Clone();
+        next.WorkspaceDrawerOpen = open;
+        try { SettingsStore.Save(next); App.Settings = next; } catch { }
+    }
+    private void WorkspaceRefresh_OnClick(object sender, RoutedEventArgs e) => _workspace.Refresh();
+    private void WorkspaceClose_OnClick(object sender, RoutedEventArgs e) => _workspace.SetVisible(false);
+    private void WorkspaceOpenFolder_OnClick(object sender, RoutedEventArgs e)
+    {
+        var root = ActiveWorkspaceRoot();
+        try { Directory.CreateDirectory(root); System.Diagnostics.Process.Start("explorer.exe", $"\"{root}\""); } catch { }
+    }
+
+    private void StarterCard_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string prompt } && !string.IsNullOrWhiteSpace(prompt))
+            SendDraft(prompt);
+    }
+
+    private void Window_OnDragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private void Window_OnDrop(object sender, DragEventArgs e)
+    {
+        if (e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
+            _attachments.AttachPaths(files);
+    }
+
+    private void Window_OnPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (_approval?.HandleKey(e) == true) return;
+        var mod = Keyboard.Modifiers;
+        if (mod == ModifierKeys.Control && e.Key == Key.N) { NewChat_OnClick(null, null); e.Handled = true; }
+        else if (mod == ModifierKeys.Control && e.Key == Key.F) { ToggleFindBar(true); e.Handled = true; }
+        else if (mod == ModifierKeys.Control && e.Key == Key.K) { OpenCommandPalette(); e.Handled = true; }
+        else if (mod == ModifierKeys.Control && e.Key == Key.E) { WorkspaceButton_OnClick(null, null); e.Handled = true; }
+        else if (mod == ModifierKeys.Control && e.Key == Key.OemQuestion) { ShortcutController.ShowCheatSheet(this); e.Handled = true; }
+        else if (mod == (ModifierKeys.Control | ModifierKeys.Shift) && e.Key == Key.C)
+        {
+            var last = ChatUsage.GetLatestAssistant(CurrentConversation);
+            if (last != null) { Clipboard.SetText(ChatStreamingController.StripToolAndThoughtFences(last.Content)); ChatFeedback.Text = "Copied last reply."; }
+            e.Handled = true;
+        }
+        else if (mod == ModifierKeys.Alt && e.Key == Key.Up) { JumpTurn(-1); e.Handled = true; }
+        else if (mod == ModifierKeys.Alt && e.Key == Key.Down) { JumpTurn(1); e.Handled = true; }
+        else if (e.Key == Key.Escape)
+        {
+            if (ChatFindBar.Visibility == Visibility.Visible) { ToggleFindBar(false); e.Handled = true; }
+            else if (ChatMentionPopup.IsOpen) { _attachments.HideMentions(); e.Handled = true; }
+            else if (_stream.IsBusy) { Send_OnClick(null, null); e.Handled = true; }
+        }
+    }
+
+    private void ToggleFindBar(bool show)
+    {
+        ChatFindBar.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (show) { ChatFindInput.Focus(); ChatFindInput.SelectAll(); RunFind(); }
+        else ChatDraft.Focus();
+    }
+
+    private void FindInput_OnTextChanged(object sender, TextChangedEventArgs e) => RunFind();
+    private void FindInput_OnPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter) { StepFind((Keyboard.Modifiers & ModifierKeys.Shift) != 0 ? -1 : 1); e.Handled = true; }
+        else if (e.Key == Key.Escape) { ToggleFindBar(false); e.Handled = true; }
+    }
+    private void FindPrev_OnClick(object sender, RoutedEventArgs e) => StepFind(-1);
+    private void FindNext_OnClick(object sender, RoutedEventArgs e) => StepFind(1);
+    private void FindClose_OnClick(object sender, RoutedEventArgs e) => ToggleFindBar(false);
+
+    private void RunFind()
+    {
+        _findHits = ChatLifecycleController.FindMatchingTurnIndices(CurrentConversation, ChatFindInput.Text);
+        _findIdx = _findHits.Count > 0 ? 0 : -1;
+        UpdateFindCount();
+        if (_findIdx >= 0) ScrollToTurnIndex(_findHits[_findIdx]);
+    }
+
+    private void StepFind(int delta)
+    {
+        if (_findHits.Count == 0) return;
+        _findIdx = (_findIdx + delta + _findHits.Count) % _findHits.Count;
+        UpdateFindCount();
+        ScrollToTurnIndex(_findHits[_findIdx]);
+    }
+
+    private void UpdateFindCount() =>
+        ChatFindCount.Text = _findHits.Count == 0 ? "0 / 0" : $"{_findIdx + 1} / {_findHits.Count}";
+
+    private void JumpPrevTurn_OnClick(object sender, RoutedEventArgs e) => JumpTurn(-1);
+    private void JumpNextTurn_OnClick(object sender, RoutedEventArgs e) => JumpTurn(1);
+
+    private void JumpTurn(int delta)
+    {
+        var count = CurrentConversation?.Messages.Count ?? 0;
+        if (count == 0) return;
+        _jumpIdx = _jumpIdx < 0 ? (delta < 0 ? count - 1 : 0) : Math.Clamp(_jumpIdx + delta, 0, count - 1);
+        ScrollToTurnIndex(_jumpIdx);
+    }
+
+    private void ScrollToTurnIndex(int idx)
+    {
+        if (ChatMessages.Children.Count == 0 || CurrentConversation == null || CurrentConversation.Messages.Count == 0) return;
+        var ratio = Math.Clamp((double)idx / Math.Max(1, CurrentConversation.Messages.Count - 1), 0, 1);
+        _followBottom = ratio >= 0.99;
+        ChatScroll.ScrollToVerticalOffset(ChatScroll.ScrollableHeight * ratio);
+    }
+
+    private void ForkFromTurn(ChatTurn turn)
+    {
+        if (_stream.IsBusy || CurrentConversation == null) return;
+        var idx = CurrentConversation.Messages.IndexOf(turn);
+        if (idx < 0) return;
+        var branch = ChatLifecycleController.ForkFromTurn(CurrentConversation, idx);
+        if (branch == null) return;
+        _history.Insert(0, branch);
+        ApplySidebarFilter();
+        ShowConversation(branch);
+        SaveHistoryAsync();
+        ChatFeedback.Text = "Created branched conversation.";
+    }
+
+    private void RegenerateTurn(ChatTurn turn)
+    {
+        if (_stream.IsBusy || CurrentConversation == null) return;
+        var target = _launcher.GetChatTarget();
+        if (target == null) { ChatFeedback.Text = "No model selected."; return; }
+        var idx = CurrentConversation.Messages.IndexOf(turn);
+        if (!ChatLifecycleController.PrepareRegenerate(CurrentConversation, idx)) return;
+        _virt.SetTurns(CurrentConversation.Messages, CurrentConversation);
+        SaveHistoryAsync();
+        StartAssistantTurn(target);
+    }
+
+    private void BeginEditUserTurn(ChatTurn turn)
+    {
+        if (_stream.IsBusy || CurrentConversation == null) return;
+        var idx = CurrentConversation.Messages.IndexOf(turn);
+        if (idx < 0) return;
+        var res = AppDialog.Show(this, "Edit & resend message", "Editing this message will replace replies after it.",
+            "Save & send", "Cancel", inputLabel: "Message", value: turn.Content, inputLimit: 8000);
+        if (!res.Accepted || string.IsNullOrWhiteSpace(res.Text)) return;
+        var target = _launcher.GetChatTarget();
+        if (target == null) { ChatFeedback.Text = "No model selected."; return; }
+        if (!ChatLifecycleController.PrepareEditUserTurn(CurrentConversation, idx, res.Text)) return;
+        _virt.SetTurns(CurrentConversation.Messages, CurrentConversation);
+        SaveHistoryAsync();
+        StartAssistantTurn(target);
+    }
+
+    private void UpdateCompactBanner(Conversation conv)
+    {
+        var latest = ChatUsage.GetLatestAssistant(conv);
+        var show = ContextCompactor.NeedsCompaction(latest) && conv?.Messages.Count > ContextCompactor.KeepRecentMessages;
+        ChatCompactBanner.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (show)
+        {
+            var pct = 100.0 * latest.Usage.Total.Value / latest.ContextLimit.Value;
+            ChatCompactText.Text = $"Context is {pct:0}% full ({latest.Usage.Total:N0} / {latest.ContextLimit:N0} tokens).";
+        }
+    }
+
+    private async void CompactHistory_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (_stream.IsBusy || CurrentConversation == null) return;
+        var target = _launcher.GetChatTarget();
+        if (target == null) return;
+        ChatCompactBtn.IsEnabled = false;
+        ChatFeedback.Text = "Compacting conversation history...";
+        try
+        {
+            var (ok, summary, cut, err) = await ContextCompactor.CompactAsync(CurrentConversation, target, CancellationToken.None);
+            if (!ok) { ChatFeedback.Text = $"Compact failed: {err}"; return; }
+            CurrentConversation.CompactedSummary = summary;
+            CurrentConversation.CompactedUpToIndex = cut;
+            SaveHistoryAsync();
+            ChatCompactBanner.Visibility = Visibility.Collapsed;
+            ChatFeedback.Text = $"Compacted {cut} earlier messages into a summary.";
+        }
+        finally { ChatCompactBtn.IsEnabled = true; }
+    }
+
+    private void BumpAndRetry_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (_stream.IsBusy || CurrentConversation == null) return;
+        var curMax = CurrentConversation.MaxTokensOverride ?? App.Settings.ReplyTokens;
+        var nextMax = curMax < 4096 ? 4096 : curMax < 8192 ? 8192 : Math.Min(16384, curMax * 2);
+        var nextCfg = App.Settings.Clone();
+        nextCfg.ReplyTokens = nextMax;
+        try { SettingsStore.Save(nextCfg); App.Settings = nextCfg; } catch { }
+        ChatRetryBanner.Visibility = Visibility.Collapsed;
+        var last = ChatUsage.GetLatestAssistant(CurrentConversation);
+        ChatFeedback.Text = $"Raised max reply tokens to {nextMax:N0}. Retrying...";
+        if (last != null) RegenerateTurn(last);
+    }
+
+    private void ChatOverrides_OnLostFocus(object sender, RoutedEventArgs e)
+    {
+        if (CurrentConversation == null) return;
+        CurrentConversation.SystemPrompt = string.IsNullOrWhiteSpace(ChatInfoSysPrompt.Text) ? null : ChatInfoSysPrompt.Text.Trim();
+        var t = ChatInfoTempOverride.Text.Trim();
+        CurrentConversation.TemperatureOverride = string.IsNullOrEmpty(t) ? null : t;
+        var m = ChatInfoMaxTokOverride.Text.Trim();
+        CurrentConversation.MaxTokensOverride = int.TryParse(m, out var mv) && mv >= 64 ? mv : null;
+        SaveHistoryAsync();
+    }
+
+    private void CompactDismiss_OnClick(object sender, RoutedEventArgs e) => ChatCompactBanner.Visibility = Visibility.Collapsed;
+    private void RetryDismiss_OnClick(object sender, RoutedEventArgs e) => ChatRetryBanner.Visibility = Visibility.Collapsed;
+
+    private void UpdateFollowUpBar(Conversation conv)
+    {
+        ChatFollowUpBar.Children.Clear();
+        var latest = ChatUsage.GetLatestAssistant(conv);
+        if (latest == null || _stream.IsBusy)
+        {
+            ChatFollowUpBar.Visibility = Visibility.Collapsed;
+            return;
+        }
+        var miniStyle = FindResource("MiniActionButton") as Style;
+        void AddChip(string icon, string label, Action onClick)
+        {
+            var b = new Button
+            {
+                Style = miniStyle,
+                Content = Icons.ButtonLabel(icon, label, "#9ACDFF", 11, 5),
+                Margin = new Thickness(0, 0, 6, 2),
+                Padding = new Thickness(9, 0, 9, 0)
+            };
+            b.Click += (_, _) => onClick();
+            ChatFollowUpBar.Children.Add(b);
+        }
+        AddChip("play", "Continue", () => SendDraft("Continue where you left off."));
+        AddChip("sparkles", "Explain simply", () => SendDraft("Explain your last response more simply."));
+        var wsRoot = ActiveWorkspaceRoot();
+        var indexHtml = Path.Combine(wsRoot, "index.html");
+        if (File.Exists(indexHtml))
+            AddChip("globe", "Preview index.html", () => FilePreviewWindow.Open(this, indexHtml, "index.html"));
+        ChatFollowUpBar.Visibility = Visibility.Visible;
+    }
+
+    private void OpenSystemPromptViewer()
+    {
+        var built = SystemPromptBuilder.Build(
+            App.Settings.EnableTools,
+            App.Settings.ToolProfile ?? "Full",
+            App.Settings.EnableShellTool,
+            App.Settings.ToolPermissionMode ?? "Ask",
+            ActiveWorkspaceRoot(),
+            CurrentConversation?.MaxTokensOverride ?? App.Settings.ReplyTokens,
+            _launcher.GetChatTarget()?.ContextLimit,
+            App.Settings.GlobalInstructions,
+            CurrentConversation?.SystemPrompt,
+            MemoryStore.GetEnabledTexts());
+        SystemPromptViewerDialog.Show(this, built.Text, built.LoadedAgentsFile, built.AgentsFileName);
+    }
+
+    private void OpenCommandPalette()
+    {
+        var actions = new List<PaletteAction>
+        {
+            new("Action", "New chat", "Ctrl+N", () => NewChat_OnClick(null, null), "message-square-plus"),
+            new("Action", "Toggle Workspace Explorer", "Ctrl+E", () => WorkspaceButton_OnClick(null, null), "folder-open"),
+            new("Action", "Toggle Chat Info", "", () => InfoButton_OnClick(null, null), "info"),
+            new("Action", "Find in chat", "Ctrl+F", () => ToggleFindBar(true), "search"),
+            new("Action", "View system prompt & memory", "/prompt", OpenSystemPromptViewer, "shield-check"),
+            new("Action", "Browse session checkpoints", "/checkpoints", () => CheckpointsDialog.Show(this, ActiveWorkspaceRoot()), "history"),
+            new("Action", "Export conversation", "", () => Export_OnClick(null, null), "download"),
+            new("Action", "Compact history", "", () => CompactHistory_OnClick(null, null), "history"),
+            new("Action", "Keyboard shortcuts", "Ctrl+/", () => ShortcutController.ShowCheatSheet(this), "keyboard"),
+            new("Action", "Settings", "", () => _settingsPopup.Toggle(), "settings"),
+            new("Mode", "Permission: Ask", "", () => SwitchPermission("Ask"), "shield"),
+            new("Mode", "Permission: Read Only", "", () => SwitchPermission("ReadOnly"), "file-search"),
+            new("Mode", "Permission: Workspace Auto", "", () => SwitchPermission("WorkspaceAuto"), "folder-open"),
+            new("Mode", "Permission: Turbo", "", () => SwitchPermission("Turbo"), "zap")
+        };
+        foreach (var c in _history.Take(14))
+        {
+            var conv = c;
+            actions.Add(new("Chat", conv.Title, conv.Pinned ? "Pinned" : conv.GroupLabel, () => ShowConversation(conv), conv.Pinned ? "star" : "message-square"));
+        }
+        new CommandPaletteWindow(this, actions).ShowDialog();
+    }
+
+    private void SwitchPermission(string mode)
+    {
+        var next = App.Settings.Clone();
+        next.ToolPermissionMode = mode;
+        try { SettingsStore.Save(next); App.Settings = next; PopulatePermissionPicker(); ChatFeedback.Text = $"Permission mode: {mode}"; }
+        catch (Exception ex) { ChatFeedback.Text = ex.Message; }
     }
 }

@@ -53,6 +53,7 @@ public partial class App : Application
         TunedModelPath = AppPaths.ResolveTunedModelPath(cfg, ModelRoot);
         SmoothScroll.IsEnabled = () => Settings.SmoothScroll;
         SmoothScroll.RegisterGlobal();
+        LocalModelChat.Chat.MarkdownParser.ToolCallDensity = cfg.ToolCallDensity;
 
         var win = new LauncherWindow();
         MainWindow = win;

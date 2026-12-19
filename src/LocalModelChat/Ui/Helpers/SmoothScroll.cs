@@ -49,6 +49,13 @@ public static class SmoothScroll
         entry.LastSet = Math.Max(0.0, entry.LastSet + delta);
     }
 
+    public static void Cancel(ScrollViewer sv)
+    {
+        if (sv == null) return;
+        sv.Unloaded -= OnViewerUnloaded;
+        ActiveTargets.Remove(sv);
+    }
+
     private static void OnScrollViewerMouseWheel(object sender, MouseWheelEventArgs e)
     {
         if (e.Handled || e.Delta == 0 || (IsEnabled != null && !IsEnabled())) return;

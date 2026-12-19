@@ -316,7 +316,8 @@ internal static class CustomThinkingPatterns
         var botSand = new Polygon { Points = [new Point(7, 11.2), new Point(10.8, 15.5), new Point(3.2, 15.5)], Fill = Brush(0.35), Opacity = anim ? 0.2 : 0.75 };
         holder.Children.Add(topSand);
         holder.Children.Add(botSand);
-        Canvas.SetLeft(holder, 17);
+        c.Width = 18;
+        Canvas.SetLeft(holder, 2);
         Canvas.SetTop(holder, 3);
         c.Children.Add(holder);
 
