@@ -1,0 +1,19 @@
+name: Build and Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build
+        run: dotnet build LocalAgenticHydra.sln --configuration Release --nologo
+      - name: Run tests
+        run: dotnet run --configuration Release --no-build --project tests/LocalAgenticHydra.Tests.csproj

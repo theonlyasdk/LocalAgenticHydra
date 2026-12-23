@@ -1,0 +1,24 @@
+<Window x:Class="LocalAgenticHydra.Ui.Dialogs.AboutWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:LocalAgenticHydra.Ui.Controls"
+        Title="About Local Agentic Hydra" Width="390" SizeToContent="Height" ResizeMode="NoResize"
+        ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
+        Background="#141920" Foreground="#ECF2FA" FontFamily="Segoe UI">
+    <DockPanel>
+        <controls:TitleBar DockPanel.Dock="Top" ShowMinimize="False" ShowMaximize="False"/>
+        <StackPanel Margin="24">
+        <TextBlock Text="Local Agentic Hydra" FontFamily="Segoe UI Light" FontSize="29"/>
+        <TextBlock x:Name="AboutVersion" Foreground="#ACB9CA" FontSize="12"/>
+        <TextBlock Text="Download GGUF models, run a llama.cpp API, and launch OpenCode from your local model library."
+                   Foreground="#ACB9CA" TextWrapping="Wrap" Margin="0,6,0,14"/>
+        <TextBlock>
+            <Run Text="Credit "/>
+            <Hyperlink x:Name="CreditLink" NavigateUri="https://github.com/theonlyasdk" Foreground="#77B9FE"
+                       ToolTip="Open theonlyasdk's GitHub profile in your browser." RequestNavigate="CreditLink_OnRequestNavigate">theonlyasdk on GitHub</Hyperlink>
+        </TextBlock>
+        <Button x:Name="CloseAbout" Content="Close" IsCancel="True" IsDefault="True" Height="34" Width="86"
+                HorizontalAlignment="Right" Margin="0,20,0,0" Background="#263446" Foreground="#ECF2FA" FontSize="13" Click="CloseAbout_OnClick"/>
+    </StackPanel>
+    </DockPanel>
+</Window>

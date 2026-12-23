@@ -1,0 +1,19 @@
+chat bubble is jerking when reply is being generated. the unraveling marinating ething is constantly getting clipped and bottom part of bubble is jumping. keep them steady. 
+
+make tool calls robust. 
+
+text in preview wrap save copy is not aligned vertically properly.
+improve text rendering performance cuz currently text rendering performance is not great with the thinking text rendering its laggy. 
+like really laggy. 
+
+
+when model or reasoning gets changed show a marker in chat
+
+show live tps count
+
+add option to enable or disable auto expand edit tool contents
+
+
+and most importantly, add support for parallel tool calls. 
+
+remove tool call limit completely. 

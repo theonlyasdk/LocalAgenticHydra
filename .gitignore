@@ -1,0 +1,11 @@
+# Local app data
+Chats.json
+Settings.json
+
+# Logs and temp files
+*.log
+*.tmp
+
+# Build artifacts
+bin/
+obj/
