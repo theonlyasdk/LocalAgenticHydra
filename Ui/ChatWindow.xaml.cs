@@ -51,23 +51,7 @@ public partial class ChatWindow : Window
     private readonly DispatcherTimer _queueTimer = new() { Interval = TimeSpan.FromMilliseconds(100) };
     private readonly DispatcherTimer _visualTimer = new() { Interval = TimeSpan.FromMilliseconds(17) };
 
-    private ThinkingPattern _waitPattern;
-    private StackPanel _activeWaitSlot;
-    private long _lastWaitWordTick;
-    private static readonly string[] WaitWords =
-    [
-        "Working...", "Thinking...", "Discombobulating...", "Pondering...", "Synthesizing...",
-        "Percolating...", "Ruminating...", "Untangling...", "Calibrating...", "Concocting...",
-        "Brewing...", "Conjuring...", "Assembling...", "Decoding...", "Brainstorming...",
-        "Noodling...", "Finessing...", "Tinkering...", "Orchestrating...", "Extrapolating...",
-        "Daydreaming...", "Spelunking...", "Alchemizing...", "Weaving...", "Crystallizing...",
-        "Distilling...", "Improvising...", "Harmonizing...", "Illuminating...", "Musing...",
-        "Contemplating...", "Polishing...", "Refracting...", "Architecting...", "Bamboozling...",
-        "Combobulating...", "Defragmenting...", "Enchanting...", "Fathoming...", "Gesticulating...",
-        "Incubating...", "Juggling...", "Knitpicking...", "Levitating...", "Marinating...",
-        "Navigating...", "Oscillating...", "Philosophizing...", "Quantizing...", "Rewiring...",
-        "Scaffolding...", "Transmuting...", "Unraveling...", "Wrangling...", "Zooming..."
-    ];
+    private readonly ChatWaitController _wait;
     private ReplyUiHandle _pendingReply;
     private bool _canSave = true;
     private string _storageError = "";
@@ -75,8 +59,9 @@ public partial class ChatWindow : Window
     private sealed record PermissionOption(string Id, string Label, Geometry IconGeometry, string Tip, Brush ColorBrush);
 
     private bool _refreshing;
-    private double _bubbleRenderedH = double.NaN;
-    private FrameworkElement _interpBubble;
+    private bool _pinningBottom;
+    private double _streamMaxWidth;
+    private Border _streamWidthBubble;
     private bool _pendingStart;
     private bool _settingModel;
     private bool _closing;
@@ -96,6 +81,7 @@ public partial class ChatWindow : Window
         Icon = launcher.Icon;
         Tag = ChatTitle;
         ChatWaitAnim.Child = _thinking.Root;
+        _wait = new ChatWaitController(ChatWaiting, ChatWaitStack, ChatWaitAnim, ChatWaitText, _thinking);
 
         _virt = new ChatVirtualizer(ChatMessages, ChatScroll, (turn, pop) =>
         {
@@ -563,14 +549,7 @@ public partial class ChatWindow : Window
         var viewingJob = CurrentConversation == job.Conv;
         var done = job.Task.IsCompleted;
 
-        if (viewingJob && (ChatWaiting.Visibility == Visibility.Visible || _activeWaitSlot?.Visibility == Visibility.Visible) && Environment.TickCount64 - _lastWaitWordTick >= 2400)
-        {
-            _lastWaitWordTick = Environment.TickCount64;
-            var nextWord = WaitWords[Random.Shared.Next(WaitWords.Length)];
-            if (nextWord == ChatWaitText.Text && WaitWords.Length > 1)
-                nextWord = WaitWords[(Array.IndexOf(WaitWords, nextWord) + 1) % WaitWords.Length];
-            ChatWaitText.Text = nextWord;
-        }
+        if (viewingJob) _wait.TickWord();
 
         // Drain reasoning stream first so the thinking shimmer and timer start immediately.
         var rAdded = false;
@@ -669,7 +648,7 @@ public partial class ChatWindow : Window
             else job.Shown.Append(delta);
         }
 
-        if (viewingJob && job.Reply != null && !done) StepBubbleHeight(job.Reply);
+        if (viewingJob && job.Reply != null && !done) LatchBubbleWidth(job.Reply);
 
         if (!done || job.ShownLen < job.Received.Length || !job.ReasoningQueue.IsEmpty) return;
 
@@ -1158,43 +1137,32 @@ public partial class ChatWindow : Window
         ChatThinkingPicker.IsEnabled = !(_stream.IsBusy || _pendingStart);
     }
 
-    private void StepBubbleHeight(ReplyUiHandle reply)
+    private void LatchBubbleWidth(ReplyUiHandle reply)
     {
-        if (!SystemParameters.ClientAreaAnimation || reply?.Bubble == null || reply.Surface == null) return;
-        var b = reply.Bubble;
-        var padV = b.Padding.Top + b.Padding.Bottom + b.BorderThickness.Top + b.BorderThickness.Bottom;
-        var padH = b.Padding.Left + b.Padding.Right + b.BorderThickness.Left + b.BorderThickness.Right;
-        var availW = Math.Max(120, (b.ActualWidth > 0 ? b.ActualWidth : MessageRenderer.ReadableMaxWidth + 24) - padH);
-        reply.Surface.Measure(new Size(availW, double.PositiveInfinity));
-        var targetH = Math.Ceiling(reply.Surface.DesiredSize.Height + padV);
-        if (targetH <= padV + 2) return;
-
-        if (_interpBubble != b || double.IsNaN(_bubbleRenderedH))
+        var b = reply?.Bubble;
+        if (b == null) return;
+        if (_streamWidthBubble != b)
         {
-            _interpBubble = b;
-            _bubbleRenderedH = b.ActualHeight > 0 ? b.ActualHeight : targetH;
-            b.ClipToBounds = true;
+            _streamWidthBubble = b;
+            _streamMaxWidth = b.ActualWidth;
             return;
         }
-        var diff = targetH - _bubbleRenderedH;
-        if (Math.Abs(diff) < 0.8)
+        if (b.ActualWidth > _streamMaxWidth + 0.5)
         {
-            _bubbleRenderedH = targetH;
-            if (!double.IsNaN(b.Height)) b.Height = double.NaN;
-            return;
+            // Keep width monotonic while streaming so inline formatting swaps never re-wrap lines narrower.
+            _streamMaxWidth = Math.Min(b.MaxWidth, Math.Ceiling(b.ActualWidth));
+            b.MinWidth = _streamMaxWidth;
         }
-        _bubbleRenderedH += diff * 0.28;
-        b.Height = _bubbleRenderedH;
     }
 
     private void ClearBubbleHeightInterp()
     {
-        if (_interpBubble != null)
+        if (_streamWidthBubble != null)
         {
-            _interpBubble.Height = double.NaN;
-            _interpBubble = null;
+            _streamWidthBubble.MinWidth = 0;
+            _streamWidthBubble = null;
         }
-        _bubbleRenderedH = double.NaN;
+        _streamMaxWidth = 0;
     }
 
     private void PopulatePermissionPicker()
@@ -1309,55 +1277,7 @@ public partial class ChatWindow : Window
     private void SetWaiting(bool visible)
     {
         var targetSlot = visible && _stream.Active?.Conv == CurrentConversation ? _stream.Active?.Reply?.WaitSlot : null;
-        var wasWaiting = ChatWaiting.Visibility == Visibility.Visible || _activeWaitSlot?.Visibility == Visibility.Visible;
-
-        if (!visible)
-        {
-            if (!wasWaiting) return;
-            ThinkingPatterns.Apply(_thinking, _waitPattern ?? ThinkingPatterns.All[0], false);
-            ChatWaiting.Visibility = Visibility.Collapsed;
-            if (_activeWaitSlot != null) { _activeWaitSlot.Visibility = Visibility.Collapsed; _activeWaitSlot = null; }
-            MoveWaitContentTo(ChatWaitStack);
-            return;
-        }
-
-        if (!wasWaiting)
-        {
-            _waitPattern = App.Settings.ThinkingRandom
-                ? ThinkingPatterns.All.Where(p => p.Id != _waitPattern?.Id).OrderBy(_ => Random.Shared.Next()).First()
-                : ThinkingPatterns.Get(App.Settings.ThinkingPattern);
-            ChatWaitText.Text = WaitWords[Random.Shared.Next(WaitWords.Length)];
-            _lastWaitWordTick = Environment.TickCount64;
-        }
-
-        if (targetSlot != null)
-        {
-            if (_activeWaitSlot != targetSlot)
-            {
-                if (_activeWaitSlot != null) _activeWaitSlot.Visibility = Visibility.Collapsed;
-                MoveWaitContentTo(targetSlot);
-                targetSlot.Visibility = Visibility.Visible;
-                _activeWaitSlot = targetSlot;
-            }
-            ChatWaiting.Visibility = Visibility.Collapsed;
-        }
-        else
-        {
-            if (_activeWaitSlot != null) { _activeWaitSlot.Visibility = Visibility.Collapsed; _activeWaitSlot = null; }
-            MoveWaitContentTo(ChatWaitStack);
-            ChatWaiting.Visibility = Visibility.Visible;
-        }
-
-        ThinkingPatterns.Apply(_thinking, _waitPattern ?? ThinkingPatterns.All[0], true);
-        if (_followBottom) ScrollToBottom();
-    }
-
-    private void MoveWaitContentTo(Panel dest)
-    {
-        if (ChatWaitAnim.Parent is Panel p1 && p1 != dest) p1.Children.Remove(ChatWaitAnim);
-        if (ChatWaitText.Parent is Panel p2 && p2 != dest) p2.Children.Remove(ChatWaitText);
-        if (!dest.Children.Contains(ChatWaitAnim)) dest.Children.Add(ChatWaitAnim);
-        if (!dest.Children.Contains(ChatWaitText)) dest.Children.Add(ChatWaitText);
+        if (_wait.SetWaiting(visible, targetSlot) && _followBottom) ScrollToBottom();
     }
 
     private void SetTitleRing(bool visible)
@@ -1523,9 +1443,23 @@ public partial class ChatWindow : Window
         {
             _scrollQueued = false;
             if (!_followBottom) return;
+            PinScrollBottom();
+        }, DispatcherPriority.Loaded);
+    }
+
+    private void PinScrollBottom()
+    {
+        if (_pinningBottom) return;
+        _pinningBottom = true;
+        try
+        {
             SmoothScroll.Cancel(ChatScroll);
             ChatScroll.ScrollToVerticalOffset(ChatScroll.ScrollableHeight);
-        }, DispatcherPriority.Background);
+        }
+        finally
+        {
+            _pinningBottom = false;
+        }
     }
 
     private void UpdateJumpButton()
@@ -1547,13 +1481,21 @@ public partial class ChatWindow : Window
 
     private void ChatScroll_OnScrollChanged(object sender, ScrollChangedEventArgs e)
     {
-        if (e.OriginalSource != ChatScroll) return;
+        if (e.OriginalSource != ChatScroll || _pinningBottom) return;
         if (e.VerticalChange < -0.5 && e.ExtentHeightChange <= 0.1)
             _followBottom = ChatScroll.ScrollableHeight - ChatScroll.VerticalOffset < 36;
         else if (e.VerticalChange != 0 && e.ExtentHeightChange == 0)
             _followBottom = ChatScroll.ScrollableHeight - ChatScroll.VerticalOffset < 36;
-        if (e.ExtentHeightChange > 0 && _followBottom) QueueScrollBottom();
-        if (e.VerticalChange != 0) { _quote.Hide(); _virt.UpdateViewport(); }
+        if (e.ExtentHeightChange > 0 && _followBottom)
+        {
+            // Pin synchronously on the layout pass that grew ExtentHeight to prevent 1-frame snap/bounce.
+            PinScrollBottom();
+        }
+        else if (e.VerticalChange != 0)
+        {
+            _quote.Hide();
+            _virt.UpdateViewport();
+        }
         UpdateJumpButton();
     }
 

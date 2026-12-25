@@ -149,6 +149,8 @@
                         <TextBox x:Name="Temperature" Height="34" Tag="Server default" AutomationProperties.Name="Temperature"/>
                         <CheckBox x:Name="AutoTitles" Content="Generate conversation titles automatically" Margin="0,13,0,0"/>
                         <CheckBox x:Name="TokenFade" Content="Fade in streaming text" Margin="0,8,0,0"/>
+                        <CheckBox x:Name="HidePartialMarkdown" Content="Hold back partial formatting while streaming" Margin="0,8,0,0"
+                                  ToolTip="Hides incomplete links, bold, italics, and inline code until their closing syntax arrives so raw Markdown does not flash."/>
                         <CheckBox x:Name="SmoothScroll" Content="Smooth scrolling" Margin="0,8,0,0"/>
                         <TextBlock Text="When sending with the local server stopped" Style="{StaticResource SettingLabel}" Margin="0,14,0,5"/>
                         <ComboBox x:Name="ChatAutoStart" Style="{DynamicResource DarkDropdown}" AutomationProperties.Name="Start local server when sending"/>
@@ -243,10 +245,24 @@
                                 <TextBlock Text="Prefill chunk size" Style="{StaticResource SettingLabel}"/>
                                 <TextBox x:Name="PuliPrefill" Height="34" AutomationProperties.Name="Puli prefill chunk size"/>
                             </StackPanel>
+                            <StackPanel Margin="0,0,8,10">
+                                <TextBlock Text="Speculative decoding" Style="{StaticResource SettingLabel}"/>
+                                <ComboBox x:Name="PuliSpecMode" Style="{DynamicResource DarkDropdown}" AutomationProperties.Name="Puli speculative decoding mode"/>
+                            </StackPanel>
+                            <StackPanel Margin="8,0,0,10">
+                                <TextBlock Text="KV cache precision" Style="{StaticResource SettingLabel}"/>
+                                <ComboBox x:Name="PuliKvDtype" Style="{DynamicResource DarkDropdown}" AutomationProperties.Name="Puli KV cache precision"/>
+                            </StackPanel>
                         </UniformGrid>
-                        <CheckBox x:Name="PuliVerifyChecksums" Content="Verify SHA256SUMS checksums on load" Margin="0,2,0,6"/>
+                        <CheckBox x:Name="PuliPrefixCache" Content="Enable prefix KV cache (RAM snapshots for &lt;0.15s warm TTFT)" Margin="0,2,0,6"/>
+                        <CheckBox x:Name="PuliVerifyChecksums" Content="Verify SHA256SUMS checksums on load" Margin="0,0,0,6"/>
                         <CheckBox x:Name="PuliRecoverLoops" Content="Enable repetition loop recovery" Margin="0,0,0,6"/>
                         <CheckBox x:Name="PuliSdpaFallback" Content="Enable Windows SDPA fallback (when FlashAttention is unavailable)" Margin="0,0,0,12"/>
+                        <TextBlock Text="DFlash-2 LowVRAM-L3 drafter GGUF (optional, 903 MB; recommended for 10+ GB GPUs)" Style="{StaticResource SettingLabel}"/>
+                        <DockPanel Margin="0,0,0,10">
+                            <Button x:Name="DownloadPuliDFlash" Content="Download L3" DockPanel.Dock="Right" Width="110" Margin="8,0,0,0" Style="{StaticResource SettingAction}" Click="DownloadPuliDFlash_OnClick"/>
+                            <TextBox x:Name="PuliDFlashPath" Height="34" Tag="Auto-detect in Models\DFlash2" AutomationProperties.Name="Puli DFlash-2 GGUF path"/>
+                        </DockPanel>
                         <TextBlock Text="Packed model folder (optional override)" Style="{StaticResource SettingLabel}"/>
                         <DockPanel Margin="0,0,0,10">
                             <Button x:Name="BrowsePuliModel" Content="Browse..." DockPanel.Dock="Right" Width="90" Margin="8,0,0,0" Style="{StaticResource SettingAction}" Click="BrowsePuliModel_OnClick"/>

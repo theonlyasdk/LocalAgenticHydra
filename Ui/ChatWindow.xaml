@@ -285,6 +285,8 @@
                                             </DockPanel>
                                             <CheckBox x:Name="SettingsThinkingRandomCheck" Content="Randomize thinking animation per reply" Foreground="#DCE7F5" FontSize="12.5" Margin="0,2,0,8"/>
                                             <CheckBox x:Name="SettingsTokenFadeCheck" Content="Fade in streaming tokens" Foreground="#DCE7F5" FontSize="12.5" Margin="0,0,0,8"/>
+                                            <CheckBox x:Name="SettingsHidePartialMarkdownCheck" Content="Hold back partial formatting while streaming" Foreground="#DCE7F5" FontSize="12.5" Margin="0,0,0,8"
+                                                      ToolTip="Hides incomplete links, bold, italics, and inline code until their closing syntax arrives."/>
                                             <CheckBox x:Name="SettingsSmoothScrollCheck" Content="Enable smooth scrolling across all scrollbars" Foreground="#DCE7F5" FontSize="12.5"/>
                                         </StackPanel>
 

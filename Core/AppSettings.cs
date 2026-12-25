@@ -19,6 +19,7 @@ public sealed class AppSettings
     public string Temperature { get; set; } = "";
     public bool AutoTitles { get; set; } = true;
     public bool TokenFade { get; set; } = true;
+    public bool HidePartialMarkdown { get; set; } = true;
     public bool SmoothScroll { get; set; } = true;
     public bool EnableTools { get; set; } = true;
     public bool AllowWebFetch { get; set; }
@@ -50,12 +51,16 @@ public sealed class AppSettings
     public string PuliModelDir { get; set; } = "";
     public string PuliPythonPath { get; set; } = "";
     public string PuliStrength { get; set; } = "low";
-    public int PuliPrefill { get; set; } = 128;
+    public int PuliPrefill { get; set; } = 1024;
     public int PuliMaxContext { get; set; } = 8192;
     public bool PuliVerifyChecksums { get; set; } = true;
     public bool PuliRecoverLoops { get; set; } = true;
     public bool PuliSdpaFallback { get; set; } = true;
     public string PuliTorchIndex { get; set; } = "auto";
+    public string PuliSpecMode { get; set; } = "auto";
+    public bool PuliPrefixCache { get; set; } = true;
+    public string PuliKvDtype { get; set; } = "bf16";
+    public string PuliDFlashPath { get; set; } = "";
 
     public AppSettings Clone() => new()
     {
@@ -75,6 +80,7 @@ public sealed class AppSettings
         Temperature = Temperature,
         AutoTitles = AutoTitles,
         TokenFade = TokenFade,
+        HidePartialMarkdown = HidePartialMarkdown,
         SmoothScroll = SmoothScroll,
         EnableTools = EnableTools,
         AllowWebFetch = AllowWebFetch,
@@ -111,6 +117,10 @@ public sealed class AppSettings
         PuliVerifyChecksums = PuliVerifyChecksums,
         PuliRecoverLoops = PuliRecoverLoops,
         PuliSdpaFallback = PuliSdpaFallback,
-        PuliTorchIndex = PuliTorchIndex
+        PuliTorchIndex = PuliTorchIndex,
+        PuliSpecMode = PuliSpecMode,
+        PuliPrefixCache = PuliPrefixCache,
+        PuliKvDtype = PuliKvDtype,
+        PuliDFlashPath = PuliDFlashPath
     };
 }

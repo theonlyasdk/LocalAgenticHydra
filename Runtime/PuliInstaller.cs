@@ -112,6 +112,28 @@ public static class PuliInstaller
         return new PuliSetupResult(venvPy, modelDir, scriptPath);
     }
 
+    public static async Task<string> DownloadDFlashAsync(string venvPy, string modelRoot, Action<string> onLine, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(venvPy) || !File.Exists(venvPy))
+            throw new InvalidOperationException("Set up the Puli CUDA Python environment first via Auto-Setup / Repair.");
+        var destDir = Path.Combine(modelRoot, "DFlash2");
+        Directory.CreateDirectory(destDir);
+        var destFile = Path.Combine(destDir, PuliLaunchHelper.DFlashFilename);
+        var cmd = $"-c \"from huggingface_hub import hf_hub_download; print(hf_hub_download('{PuliLaunchHelper.DFlashRepoId}', '{PuliLaunchHelper.DFlashFilename}', local_dir=r'{destDir}'))\"";
+        await RunCheckedAsync(venvPy, cmd, destDir, "Failed to download DFlash-2 LowVRAM-L3 drafter.", onLine, ct);
+        if (!File.Exists(destFile))
+            throw new FileNotFoundException("DFlash-2 download completed, but the GGUF file was missing.", destFile);
+        using var sha = System.Security.Cryptography.SHA256.Create();
+        await using var fs = File.OpenRead(destFile);
+        var hash = Convert.ToHexStringLower(await sha.ComputeHashAsync(fs, ct));
+        if (!string.Equals(hash, PuliLaunchHelper.DFlashSha256, StringComparison.OrdinalIgnoreCase))
+        {
+            try { File.Delete(destFile); } catch { }
+            throw new InvalidDataException($"DFlash-2 SHA-256 mismatch (got {hash}, expected {PuliLaunchHelper.DFlashSha256}). File removed.");
+        }
+        return destFile;
+    }
+
     private static void CheckDiskSpace(string path, long requiredBytes)
     {
         try

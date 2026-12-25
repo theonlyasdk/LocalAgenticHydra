@@ -81,7 +81,7 @@ internal sealed class ChatSettingsController
         foreach (var chk in new[]
         {
             _win.SettingsAutoTitlesCheck, _win.SettingsExpandThinkingCheck, _win.SettingsThinkingRandomCheck, _win.SettingsTokenFadeCheck,
-            _win.SettingsSmoothScrollCheck, _win.SettingsEnableToolsCheck, _win.SettingsAllowWebFetchCheck, _win.SettingsEnableShellCheck
+            _win.SettingsHidePartialMarkdownCheck, _win.SettingsSmoothScrollCheck, _win.SettingsEnableToolsCheck, _win.SettingsAllowWebFetchCheck, _win.SettingsEnableShellCheck
         })
         {
             chk.Checked += (_, _) => ApplyChanges();
@@ -107,6 +107,7 @@ internal sealed class ChatSettingsController
             _win.SettingsThinkingPatternBox.SelectedValue = ThinkingPatterns.Get(cfg.ThinkingPattern).Id;
             _win.SettingsThinkingRandomCheck.IsChecked = cfg.ThinkingRandom;
             _win.SettingsTokenFadeCheck.IsChecked = cfg.TokenFade;
+            _win.SettingsHidePartialMarkdownCheck.IsChecked = cfg.HidePartialMarkdown;
             _win.SettingsSmoothScrollCheck.IsChecked = cfg.SmoothScroll;
 
             _win.SettingsEnableToolsCheck.IsChecked = cfg.EnableTools;
@@ -281,6 +282,7 @@ internal sealed class ChatSettingsController
         next.ThinkingPattern = _win.SettingsThinkingPatternBox.SelectedValue?.ToString() ?? next.ThinkingPattern;
         next.ThinkingRandom = _win.SettingsThinkingRandomCheck.IsChecked == true;
         next.TokenFade = _win.SettingsTokenFadeCheck.IsChecked == true;
+        next.HidePartialMarkdown = _win.SettingsHidePartialMarkdownCheck.IsChecked == true;
         next.SmoothScroll = _win.SettingsSmoothScrollCheck.IsChecked == true;
 
         next.EnableTools = _win.SettingsEnableToolsCheck.IsChecked == true;

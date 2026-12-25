@@ -59,8 +59,8 @@ public partial class SettingsWindow : Window
 
         PopulateControls();
         _puli = new PuliSettingsController(
-            this, _launcher, PuliStrength, PuliTorchIndex, PuliMaxContext, PuliPrefill,
-            PuliModelDir, PuliPythonPath, PuliVerifyChecksums, PuliRecoverLoops, PuliSdpaFallback, PuliSummary);
+            this, _launcher, PuliStrength, PuliTorchIndex, PuliSpecMode, PuliKvDtype, PuliMaxContext, PuliPrefill,
+            PuliModelDir, PuliPythonPath, PuliDFlashPath, PuliPrefixCache, PuliVerifyChecksums, PuliRecoverLoops, PuliSdpaFallback, PuliSummary);
         _puli.Populate(_orig);
         AttachHandlers();
         RefreshManagedModels();
@@ -116,6 +116,7 @@ public partial class SettingsWindow : Window
 
         AutoTitles.IsChecked = _orig.AutoTitles;
         TokenFade.IsChecked = _orig.TokenFade;
+        HidePartialMarkdown.IsChecked = _orig.HidePartialMarkdown;
         SmoothScroll.IsChecked = _orig.SmoothScroll;
         DefaultLan.IsChecked = _orig.DefaultLan;
 
@@ -567,6 +568,7 @@ public partial class SettingsWindow : Window
     private void OpenPuliSetup_OnClick(object sender, RoutedEventArgs e) => _puli.OpenSetup();
     private void BrowsePuliModel_OnClick(object sender, RoutedEventArgs e) => _puli.BrowseModelDir();
     private void BrowsePuliPython_OnClick(object sender, RoutedEventArgs e) => _puli.BrowsePython();
+    private async void DownloadPuliDFlash_OnClick(object sender, RoutedEventArgs e) => await _puli.DownloadDFlashAsync(RunJobAsync);
 
     private void Save_OnClick(object sender, RoutedEventArgs e)
     {
@@ -618,6 +620,7 @@ public partial class SettingsWindow : Window
             next.DefaultHeadroom = ReadOptInt(DefaultHeadroom, "VRAM headroom", 0, 8192);
             next.AutoTitles = AutoTitles.IsChecked == true;
             next.TokenFade = TokenFade.IsChecked == true;
+            next.HidePartialMarkdown = HidePartialMarkdown.IsChecked == true;
             next.SmoothScroll = SmoothScroll.IsChecked == true;
             next.DefaultLan = DefaultLan.IsChecked == true;
             next.ModelRoot = _modelRoot != App.ModelRoot ? _modelRoot : _orig.ModelRoot;

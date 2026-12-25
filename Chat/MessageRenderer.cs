@@ -21,11 +21,12 @@ public static class MessageRenderer
             FontFamily = MarkdownParser.DefaultUiFont,
             FontSize = MarkdownParser.MessageFontSize,
             LineHeight = MarkdownParser.MessageFontSize * 1.48,
+            LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
             Foreground = MarkdownParser.GetBrush("#ECF2FA")
         };
         if (string.IsNullOrEmpty(md)) return doc;
         var src = streaming ? StreamingMarkdownSanitizer.Sanitize(md) : md;
-        var blocks = MarkdownParser.ParseBlocks(src);
+        var blocks = MarkdownParser.ParseBlocks(src, groupToolCards: !streaming);
         if (blocks.Count > 0)
         {
             doc.Blocks.AddRange(blocks);
@@ -102,7 +103,7 @@ public static class MessageRenderer
         if (commitAt > committedLen)
         {
             var chunk = shown[committedLen..commitAt];
-            var done = MarkdownParser.ParseBlocks(chunk);
+            var done = MarkdownParser.ParseBlocks(chunk, groupToolCards: !streaming);
             while (doc.Blocks.Count > committedBlocks) doc.Blocks.Remove(doc.Blocks.LastBlock);
             if (done.Count > 0)
             {
@@ -116,24 +117,16 @@ public static class MessageRenderer
         {
             var rawTail = shown[committedLen..];
             var safeTail = streaming ? StreamingMarkdownSanitizer.Sanitize(rawTail) : rawTail;
-            var tail = MarkdownParser.ParseBlocks(safeTail);
+            var tail = MarkdownParser.ParseBlocks(safeTail, groupToolCards: !streaming);
 
-            // Fast in-place update when only the single trailing Paragraph changed — avoids full block tear-down flicker.
             var tailCount = doc.Blocks.Count - committedBlocks;
-            if (tailCount == 1 && tail.Count == 1 &&
-                doc.Blocks.LastBlock is Paragraph existingP &&
-                tail[0] is Paragraph nextP &&
-                Math.Abs(existingP.FontSize - nextP.FontSize) < 0.01 &&
-                existingP.FontWeight == nextP.FontWeight &&
-                Equals(existingP.BorderBrush, nextP.BorderBrush))
+            if (tailCount == 1 && tail.Count == 1 && TryPatchBlockInPlace(doc.Blocks.LastBlock, tail[0]))
             {
-                existingP.Inlines.Clear();
-                while (nextP.Inlines.FirstInline != null)
-                {
-                    var inl = nextP.Inlines.FirstInline;
-                    nextP.Inlines.Remove(inl);
-                    existingP.Inlines.Add(inl);
-                }
+                // Patched trailing paragraph or bullet list in place to avoid tear-down flicker.
+            }
+            else if (tailCount == tail.Count && tail.Count > 1 && TryPatchLastIfPrefixMatches(doc, committedBlocks, tail))
+            {
+                // Leading tail blocks matched; patched only the final block.
             }
             else
             {
@@ -148,4 +141,90 @@ public static class MessageRenderer
 
         TrimOuterMargins(doc, group: !streaming);
     }
+
+    private static bool TryPatchLastIfPrefixMatches(FlowDocument doc, int committedBlocks, List<Block> tail)
+    {
+        var cur = doc.Blocks.Skip(committedBlocks).ToList();
+        for (var i = 0; i < tail.Count - 1; i++)
+        {
+            if (cur[i].GetType() != tail[i].GetType()) return false;
+            if (cur[i] is Paragraph ep && tail[i] is Paragraph np)
+            {
+                if (!string.Equals(ExtractText(ep), ExtractText(np), StringComparison.Ordinal)) return false;
+            }
+            else
+            {
+                return false;
+            }
+        }
+        return TryPatchBlockInPlace(cur[^1], tail[^1]);
+    }
+
+    private static bool TryPatchBlockInPlace(Block existing, Block next)
+    {
+        if (existing is Paragraph existingP && next is Paragraph nextP)
+            return TryPatchParagraph(existingP, nextP);
+
+        if (existing is List existingL && next is List nextL &&
+            existingL.MarkerStyle == nextL.MarkerStyle &&
+            Math.Abs(existingL.Padding.Left - nextL.Padding.Left) < 0.1)
+        {
+            var existingItems = existingL.ListItems.ToList();
+            var nextItems = nextL.ListItems.ToList();
+            if (existingItems.Count == 0 || nextItems.Count == 0) return false;
+
+            var minCount = Math.Min(existingItems.Count, nextItems.Count);
+            for (var i = 0; i < minCount; i++)
+            {
+                if (existingItems[i].Blocks.Count != 1 || nextItems[i].Blocks.Count != 1) return false;
+                if (existingItems[i].Blocks.FirstBlock is not Paragraph ep || nextItems[i].Blocks.FirstBlock is not Paragraph np)
+                    return false;
+                if (i == minCount - 1 || !string.Equals(ExtractText(ep), ExtractText(np), StringComparison.Ordinal))
+                {
+                    if (!TryPatchParagraph(ep, np)) return false;
+                }
+            }
+
+            if (nextItems.Count > existingItems.Count)
+            {
+                for (var i = existingItems.Count; i < nextItems.Count; i++)
+                {
+                    var item = nextItems[i];
+                    nextL.ListItems.Remove(item);
+                    existingL.ListItems.Add(item);
+                }
+            }
+            else if (existingItems.Count > nextItems.Count)
+            {
+                for (var i = existingItems.Count - 1; i >= nextItems.Count; i--)
+                    existingL.ListItems.Remove(existingItems[i]);
+            }
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool TryPatchParagraph(Paragraph existingP, Paragraph nextP)
+    {
+        // Compare local values because attached paragraphs inherit FlowDocument.FontSize (14) while detached ones return 12.
+        if (!Equals(existingP.ReadLocalValue(TextElement.FontSizeProperty), nextP.ReadLocalValue(TextElement.FontSizeProperty)) ||
+            !Equals(existingP.ReadLocalValue(TextElement.FontWeightProperty), nextP.ReadLocalValue(TextElement.FontWeightProperty)) ||
+            !Equals(existingP.ReadLocalValue(Block.BorderBrushProperty), nextP.ReadLocalValue(Block.BorderBrushProperty)) ||
+            !Equals(existingP.ReadLocalValue(Block.TextAlignmentProperty), nextP.ReadLocalValue(Block.TextAlignmentProperty)) ||
+            !Equals(existingP.ReadLocalValue(Block.PaddingProperty), nextP.ReadLocalValue(Block.PaddingProperty)))
+            return false;
+
+        existingP.Inlines.Clear();
+        while (nextP.Inlines.FirstInline != null)
+        {
+            var inl = nextP.Inlines.FirstInline;
+            nextP.Inlines.Remove(inl);
+            existingP.Inlines.Add(inl);
+        }
+        return true;
+    }
+
+    private static string ExtractText(Paragraph p) =>
+        new TextRange(p.ContentStart, p.ContentEnd).Text;
 }

@@ -748,7 +748,11 @@ internal static class Program
                 PuliVerifyChecksums = false,
                 PuliRecoverLoops = false,
                 PuliSdpaFallback = true,
-                PuliTorchIndex = "cu128"
+                PuliTorchIndex = "cu128",
+                PuliSpecMode = "lookup",
+                PuliPrefixCache = false,
+                PuliKvDtype = "q8",
+                PuliDFlashPath = @"C:\dflash.gguf"
             };
             var clone = src.Clone();
             Eq(src.PuliModelDir, clone.PuliModelDir);
@@ -760,6 +764,10 @@ internal static class Program
             Eq(false, clone.PuliRecoverLoops);
             Eq(true, clone.PuliSdpaFallback);
             Eq("cu128", clone.PuliTorchIndex);
+            Eq("lookup", clone.PuliSpecMode);
+            Eq(false, clone.PuliPrefixCache);
+            Eq("q8", clone.PuliKvDtype);
+            Eq(@"C:\dflash.gguf", clone.PuliDFlashPath);
         });
         Test("detects valid Puli packed directory and builds ModelEntry", () =>
         {
@@ -784,6 +792,9 @@ internal static class Program
                 PuliStrength = "medium",
                 PuliPrefill = 2048,
                 PuliMaxContext = 16384,
+                PuliSpecMode = "lookup",
+                PuliKvDtype = "bf16",
+                PuliPrefixCache = false,
                 PuliVerifyChecksums = false,
                 PuliRecoverLoops = false,
                 PuliSdpaFallback = false
@@ -792,9 +803,21 @@ internal static class Program
             True(args.Contains("--strength") && args.Contains("medium"));
             True(args.Contains("--prefill") && args.Contains("2048"));
             True(args.Contains("--max-context") && args.Contains("16384"));
+            True(args.Contains("--spec-mode") && args.Contains("lookup"));
+            True(args.Contains("--kv-dtype") && args.Contains("bf16"));
+            True(args.Contains("--no-prefix-cache"));
             True(args.Contains("--skip-verify"));
             True(args.Contains("--no-recover"));
             True(args.Contains("--no-sdpa-fallback"));
+        });
+        Test("resolves optional DFlash-2 path cleanly", () =>
+        {
+            var dfDir = Path.Combine(_temp, "Models", "DFlash2");
+            Directory.CreateDirectory(dfDir);
+            var dfFile = Path.Combine(dfDir, PuliLaunchHelper.DFlashFilename);
+            File.WriteAllBytes(dfFile, [1, 2, 3]);
+            Eq(dfFile, PuliLaunchHelper.FindDFlashPath(new AppSettings(), Path.Combine(_temp, "Models")));
+            Eq(dfFile, PuliLaunchHelper.FindDFlashPath(new AppSettings { PuliDFlashPath = dfFile }));
         });
         Test("formats actionable Puli exit errors", () =>
         {
@@ -809,17 +832,97 @@ internal static class Program
             Eq("cu128", PuliLaunchHelper.ResolveTorchIndex("auto", 12));
             Eq("cu128", PuliLaunchHelper.ResolveTorchIndex("cu128", 13));
         });
-        Test("writes Puli server script cleanly", () =>
+        Test("writes all 6 Puli server and kernel scripts cleanly", () =>
         {
-            var script = Path.Combine(_temp, "puli_server.py");
+            var dir = Path.Combine(_temp, "puli_scripts");
+            var script = Path.Combine(dir, "puli_server.py");
             PuliServerScript.WriteScript(script);
-            True(File.Exists(script));
+            foreach (var name in PuliServerScript.ScriptNames)
+                True(File.Exists(Path.Combine(dir, name)), $"Missing deployed script {name}");
+            Eq(6, PuliServerScript.ScriptNames.Length);
             var src = File.ReadAllText(script);
             True(src.Contains("/v1/chat/completions"));
             True(src.Contains("_sdpa_flash_fallback"));
             True(src.Contains("ChannelStreamParser"));
             True(src.Contains("parse_atem_calls"));
             True(src.Contains("stream_generate"));
+            True(src.Contains("_IncrementalDecoder"));
+        });
+        Test("HidePartialMarkdown defaults true, clones, and persists via SettingsStore.Merge", () =>
+        {
+            var def = new AppSettings();
+            True(def.HidePartialMarkdown);
+            def.HidePartialMarkdown = false;
+            True(!def.Clone().HidePartialMarkdown);
+            var map = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>("{\"HidePartialMarkdown\":false}");
+            True(!SettingsStore.Merge(new AppSettings(), map).HidePartialMarkdown);
+        });
+        Test("StreamingMarkdownSanitizer holds back partial formatting and snaps completed spans atomically", () =>
+        {
+            // Exact 63-char partial link from screenshot on a bullet line.
+            const string partialBullet = "- [Hugging Face Local LLM Leaderboard (v0.1) — Emergent.sh repor";
+            Eq(2, StreamingMarkdownSanitizer.ComputeSafeStreamingAdvance("", partialBullet, 40));
+            Eq(0, StreamingMarkdownSanitizer.ComputeSafeStreamingAdvance("- ", partialBullet[2..], 20));
+            // Once the link completes, advance snaps past ')' even when desiredCount is smaller than the link.
+            const string fullLink = "[Hugging Face Local LLM Leaderboard (v0.1) — Emergent.sh report](https://emergent.sh) ok";
+            Eq(fullLink.Length - 3, StreamingMarkdownSanitizer.ComputeSafeStreamingAdvance("- ", fullLink, 15));
+            // Long >40-char partial link also strips leading '[' in Sanitize mode (toggle off).
+            Eq("- Hugging Face Local LLM Leaderboard (v0.1) — Emergent.sh repor", StreamingMarkdownSanitizer.Sanitize(partialBullet));
+
+            // Bold, italic, inline code, strike, image, trailing [label].
+            Eq(6, StreamingMarkdownSanitizer.ComputeSafeStreamingAdvance("", "Hello **world", 12));
+            Eq(15, StreamingMarkdownSanitizer.ComputeSafeStreamingAdvance("", "Hello **world**!", 8));
+            Eq(4, StreamingMarkdownSanitizer.ComputeSafeStreamingAdvance("", "Run `dotnet bui", 10));
+            Eq(18, StreamingMarkdownSanitizer.ComputeSafeStreamingAdvance("", "Run `dotnet build` now", 6));
+            Eq(5, StreamingMarkdownSanitizer.ComputeSafeStreamingAdvance("", "Look ![chart](https://exa", 12));
+            Eq(4, StreamingMarkdownSanitizer.ComputeSafeStreamingAdvance("", "See [Docs]", 10));
+            Eq(11, StreamingMarkdownSanitizer.ComputeSafeStreamingAdvance("", "See [Docs] ", 11));
+            Eq(0, StreamingMarkdownSanitizer.ComputeSafeStreamingAdvance("Hi\n", "``", 2));
+
+            // Must not stall on list bullets, task checkboxes, snake_case, index expressions, callouts, newlines, or code fences.
+            Eq(11, StreamingMarkdownSanitizer.ComputeSafeStreamingAdvance("", "* list item", 11));
+            Eq(10, StreamingMarkdownSanitizer.ComputeSafeStreamingAdvance("", "- [ ] task", 10));
+            Eq(14, StreamingMarkdownSanitizer.ComputeSafeStreamingAdvance("", "snake_case_var", 14));
+            Eq(6, StreamingMarkdownSanitizer.ComputeSafeStreamingAdvance("", "arr[0]", 6));
+            Eq(9, StreamingMarkdownSanitizer.ComputeSafeStreamingAdvance("", "> [!NOTE]", 9));
+            Eq(14, StreamingMarkdownSanitizer.ComputeSafeStreamingAdvance("", "foo * 2 = bar!", 14));
+            Eq(18, StreamingMarkdownSanitizer.ComputeSafeStreamingAdvance("", "unclosed [a\nNext!!", 18));
+            Eq(12, StreamingMarkdownSanitizer.ComputeSafeStreamingAdvance("```py\n", "x = [1, 2, 3", 12));
+        });
+        Test("MessageRenderer.UpdateTail patches growing paragraphs and bullet lists in place", () =>
+        {
+            var pDoc = MessageRenderer.BuildDocument("");
+            var pLen = 0;
+            var pBlk = 0;
+            MessageRenderer.UpdateTail(pDoc, "Hello wor", ref pLen, ref pBlk, streaming: true);
+            var origP = pDoc.Blocks.FirstBlock as System.Windows.Documents.Paragraph;
+            True(origP != null);
+            MessageRenderer.UpdateTail(pDoc, "Hello world, how are you?", ref pLen, ref pBlk, streaming: true);
+            True(ReferenceEquals(origP, pDoc.Blocks.FirstBlock), "Paragraph instance should be patched in place.");
+
+            var doc = MessageRenderer.BuildDocument("");
+            var cLen = 0;
+            var cBlk = 0;
+            MessageRenderer.UpdateTail(doc, "- First bullet\n- Sec", ref cLen, ref cBlk, streaming: true);
+            Eq(1, doc.Blocks.Count);
+            var origList = doc.Blocks.FirstBlock as System.Windows.Documents.List;
+            True(origList != null && origList.ListItems.Count == 2);
+            var firstItem = origList.ListItems.FirstListItem;
+
+            MessageRenderer.UpdateTail(doc, "- First bullet\n- Second bullet\n- Third", ref cLen, ref cBlk, streaming: true);
+            True(ReferenceEquals(origList, doc.Blocks.FirstBlock), "List instance should be patched in place.");
+            True(ReferenceEquals(firstItem, origList.ListItems.FirstListItem), "Unchanged earlier ListItem should be preserved.");
+            Eq(3, origList.ListItems.Count);
+        });
+        Test("ConjoinToolCards keeps running write-tool cards ungrouped so live previews stay mounted", () =>
+        {
+            var running = "```tool\n{\"id\":\"w1\",\"name\":\"create_file\",\"arg\":\"a.html\",\"status\":\"running\"}\n```\n```tool\n{\"id\":\"w2\",\"name\":\"create_file\",\"arg\":\"b.html\",\"status\":\"running\"}\n```\n";
+            var streamDoc = MessageRenderer.BuildDocument(running, streaming: true);
+            Eq(2, streamDoc.Blocks.Count);
+
+            var done = "```tool\n{\"id\":\"d1\",\"name\":\"create_file\",\"arg\":\"a.html\",\"status\":\"ok\"}\n```\n```tool\n{\"id\":\"d2\",\"name\":\"create_file\",\"arg\":\"b.html\",\"status\":\"ok\"}\n```\n";
+            var doneDoc = MessageRenderer.BuildDocument(done, streaming: false);
+            Eq(1, doneDoc.Blocks.Count);
         });
     }
 

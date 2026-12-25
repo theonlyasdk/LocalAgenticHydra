@@ -10,7 +10,10 @@ public static class PuliServerScript
     [
         "puli_server.py",
         "puli_cuda_kernels.py",
-        "puli_cuda_graph.py"
+        "puli_cuda_graph.py",
+        "puli_prefill.py",
+        "puli_spec_lookup.py",
+        "puli_dflash2.py"
     ];
 
     public static string ReadSource(string name = "puli_server.py")

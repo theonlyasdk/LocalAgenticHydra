@@ -84,10 +84,6 @@ public sealed class ChatStreamingController
         @"```(?:tool|thought)\s*\r?\n[\s\S]*?\r?\n```",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-    private static readonly Regex PartialArgRx = new(
-        @"""(?:path|file_path|file|filename|source|url|query|pattern|command)""\s*:\s*""((?:\\.|[^""\\])+)",
-        RegexOptions.Compiled);
-
     public const string ToolSystemPrompt =
         "You are a concise, capable assistant running in Local Agentic Hydra with real tools.\n" +
         "- When the user asks for current events, facts, web lookups, URLs, or workspace file work, ALWAYS call the matching tool immediately — never say you lack web or file access.\n" +
@@ -324,16 +320,17 @@ public sealed class ChatStreamingController
                     for (var idx = 0; idx < deltaCalls.Count; idx++)
                     {
                         var dc = deltaCalls[idx];
-                        if (string.IsNullOrWhiteSpace(dc.Name) || string.IsNullOrEmpty(dc.Arguments)) continue;
+                        if (string.IsNullOrWhiteSpace(dc.Name)) continue;
                         if (!announced.TryGetValue(idx, out var cardId))
                         {
                             // Keep UI cardId separate from protocol tc.Id so late server IDs never orphan cards.
                             cardId = $"card_{round}_{idx}_{Guid.NewGuid():N}";
                             announced[idx] = cardId;
-                            var pArg = ExtractPartialArg(dc.Arguments);
+                            var pArg = ToolStreamArgHelper.ExtractPartialArg(dc.Arguments);
                             announcedArgs[idx] = pArg;
                             var isDl = string.Equals(dc.Name, "download_url", StringComparison.OrdinalIgnoreCase);
-                            var startDetail = dc.Name is "create_file" or "append_file" or "edit_file" ? "Writing file..."
+                            var startDetail = dc.Name is "create_file" or "append_file" ? "Writing file..."
+                                : dc.Name == "edit_file" ? "Preparing edit..."
                                 : isDl ? "Starting download..." : "Running...";
                             var startPayload = JsonSerializer.Serialize(new
                             {
@@ -348,7 +345,7 @@ public sealed class ChatStreamingController
                         }
                         else
                         {
-                            var pArg = ExtractPartialArg(dc.Arguments);
+                            var pArg = ToolStreamArgHelper.ExtractPartialArg(dc.Arguments);
                             if (!string.IsNullOrEmpty(pArg) && (!announcedArgs.TryGetValue(idx, out var prev) || prev != pArg))
                             {
                                 announcedArgs[idx] = pArg;
@@ -360,7 +357,7 @@ public sealed class ChatStreamingController
                         if (earlyAbortPath == null &&
                             dc.Name == "create_file" &&
                             !dc.Arguments.Contains("\"overwrite\"", StringComparison.OrdinalIgnoreCase) &&
-                            TryExtractCompletedPathArg(dc.Arguments, out var fullPathArg))
+                            ToolStreamArgHelper.TryExtractCompletedPathArg(dc.Arguments, out var fullPathArg))
                         {
                             try
                             {
@@ -392,18 +389,18 @@ public sealed class ChatStreamingController
                         if (dc.Name is "create_file" or "append_file" or "edit_file" && !earlyTasks.ContainsKey(idx))
                         {
                             var nowTick = Environment.TickCount64;
-                            if (!lastPreviewTick.TryGetValue(idx, out var prevTick) || nowTick - prevTick >= 65)
+                            if (!lastPreviewTick.TryGetValue(idx, out var prevTick) || nowTick - prevTick >= 50)
                             {
                                 var key = dc.Name == "edit_file" ? "replacement" : "content";
-                                var content = ExtractPartialContent(dc.Arguments, key);
+                                var content = ToolStreamArgHelper.ExtractPartialContent(dc.Arguments, key);
                                 if (content.Length > 0)
                                 {
                                     lastPreviewTick[idx] = nowTick;
-                                    var lines = CountLines(content);
-                                    var shownPreview = TrimTail(content, MaxLivePreviewChars);
+                                    var lines = ToolStreamArgHelper.CountLines(content);
+                                    var shownPreview = ToolStreamArgHelper.TrimTail(content, MaxLivePreviewChars);
                                     ToolPreviewHub.Report(cardId, shownPreview, content.Length, lines, false);
                                     ToolProgressHub.Report(cardId, -1,
-                                        $"Writing file... ({lines} {(lines == 1 ? "line" : "lines")}, {FormatBytes(content.Length)})",
+                                        $"{(dc.Name == "edit_file" ? "Editing file" : "Writing file")}... ({lines} {(lines == 1 ? "line" : "lines")}, {ToolStreamArgHelper.FormatBytes(content.Length)})",
                                         announcedArgs.GetValueOrDefault(idx));
                                 }
                             }
@@ -418,10 +415,10 @@ public sealed class ChatStreamingController
                         if (string.IsNullOrWhiteSpace(pc.Name) || !announced.TryGetValue(prevIdx, out var pCardId)) continue;
                         if (earlyTasks.ContainsKey(prevIdx)) continue;
 
-                        if (pc.Name is "list_files" or "read_file" or "grep_search" or "glob_files" or "get_file_outline" && IsValidJsonObject(pc.Arguments))
+                        if (pc.Name is "list_files" or "read_file" or "grep_search" or "glob_files" or "get_file_outline" && ToolStreamArgHelper.IsValidJsonObject(pc.Arguments))
                         {
                             var callCopy = new ToolCall { Id = pc.Id, Name = pc.Name, Arguments = pc.Arguments };
-                            var pArgSummary = SummarizeToolArg(callCopy);
+                            var pArgSummary = ToolStreamArgHelper.SummarizeToolArg(callCopy);
                             earlyTasks[prevIdx] = Task.Run(async () =>
                             {
                                 ToolResult res;
@@ -436,7 +433,7 @@ public sealed class ChatStreamingController
                                 {
                                     res = new ToolResult(callCopy.Id, callCopy.Name, $"Error executing {callCopy.Name}: {ex.Message}", false);
                                 }
-                                var d = SummarizeToolResult(res);
+                                var d = ToolStreamArgHelper.SummarizeToolResult(res);
                                 var fp = JsonSerializer.Serialize(new
                                 {
                                     id = pCardId,
@@ -575,7 +572,7 @@ public sealed class ChatStreamingController
                     ["function"] = new Dictionary<string, object>
                     {
                         ["name"] = x.Call.Name,
-                        ["arguments"] = EnsureValidJsonObject(x.Call.Arguments)
+                        ["arguments"] = ToolStreamArgHelper.EnsureValidJsonObject(x.Call.Arguments)
                     }
                 }).ToList()
             };
@@ -591,7 +588,7 @@ public sealed class ChatStreamingController
             {
                 var (origIdx, tc) = validCalls[idx];
                 ct.ThrowIfCancellationRequested();
-                var argSummary = SummarizeToolArg(tc);
+                var argSummary = ToolStreamArgHelper.SummarizeToolArg(tc);
                 var isDownload = string.Equals(tc.Name, "download_url", StringComparison.OrdinalIgnoreCase);
                 if (!announced.TryGetValue(origIdx, out var cardId))
                 {
@@ -611,12 +608,22 @@ public sealed class ChatStreamingController
                 }
                 else
                 {
-                    ToolProgressHub.Report(cardId, -1, tc.Name is "create_file" or "append_file" or "edit_file" ? "Writing file..." : null, argSummary);
+                    if (tc.Name is "create_file" or "append_file" or "edit_file")
+                    {
+                        var pvKey = tc.Name == "edit_file" ? "replacement" : "content";
+                        var streamed = ToolStreamArgHelper.ExtractPartialContent(tc.Arguments, pvKey);
+                        if (streamed.Length > 0)
+                        {
+                            var lines = ToolStreamArgHelper.CountLines(streamed);
+                            ToolPreviewHub.Report(cardId, ToolStreamArgHelper.TrimTail(streamed, MaxLivePreviewChars), streamed.Length, lines, false);
+                        }
+                    }
+                    ToolProgressHub.Report(cardId, -1, tc.Name is "create_file" or "append_file" or "edit_file" ? "Saving file..." : null, argSummary);
                 }
 
                 ToolResult res;
                 var readKey = tc.Name is "list_files" or "read_file" or "grep_search" or "glob_files" or "get_file_outline"
-                    ? $"{tc.Name}|{EnsureValidJsonObject(tc.Arguments)}" : null;
+                    ? $"{tc.Name}|{ToolStreamArgHelper.EnsureValidJsonObject(tc.Arguments)}" : null;
                 if (earlyTasks.TryGetValue(origIdx, out var earlyTask))
                 {
                     res = await earlyTask.ConfigureAwait(false);
@@ -661,7 +668,7 @@ public sealed class ChatStreamingController
                 {
                     var key = tc.Name == "edit_file" ? "replacement" : "content";
                     var partialContent = tc.Name is "create_file" or "append_file" or "edit_file"
-                        ? ExtractPartialContent(tc.Arguments, key)
+                        ? ToolStreamArgHelper.ExtractPartialContent(tc.Arguments, key)
                         : "";
                     var savedPartial = false;
 
@@ -729,7 +736,7 @@ public sealed class ChatStreamingController
                 else
                 {
                     stream.ToolStats.Failed++;
-                    var sig = $"{tc.Name}|{EnsureValidJsonObject(tc.Arguments)}";
+                    var sig = $"{tc.Name}|{ToolStreamArgHelper.EnsureValidJsonObject(tc.Arguments)}";
                     failCounts[sig] = failCounts.GetValueOrDefault(sig) + 1;
                     if (failCounts[sig] >= 2) hitRepeatFailure = true;
                 }
@@ -738,16 +745,16 @@ public sealed class ChatStreamingController
                 if (tc.Name is "create_file" or "append_file" or "edit_file")
                 {
                     var key = tc.Name == "edit_file" ? "replacement" : "content";
-                    var fullContent = ExtractPartialContent(tc.Arguments, key);
+                    var fullContent = ToolStreamArgHelper.ExtractPartialContent(tc.Arguments, key);
                     if (fullContent.Length > 0)
                     {
-                        var lines = CountLines(fullContent);
-                        savedPreview = TrimTail(fullContent, MaxSavedPreviewChars);
-                        ToolPreviewHub.Report(cardId, TrimTail(fullContent, MaxLivePreviewChars), fullContent.Length, lines, true);
+                        var lines = ToolStreamArgHelper.CountLines(fullContent);
+                        savedPreview = ToolStreamArgHelper.TrimTail(fullContent, MaxSavedPreviewChars);
+                        ToolPreviewHub.Report(cardId, ToolStreamArgHelper.TrimTail(fullContent, MaxLivePreviewChars), fullContent.Length, lines, true);
                     }
                 }
 
-                var detail = SummarizeToolResult(res);
+                var detail = ToolStreamArgHelper.SummarizeToolResult(res);
                 var payloadObj = new Dictionary<string, object>
                 {
                     ["id"] = cardId,
@@ -796,178 +803,17 @@ public sealed class ChatStreamingController
         return true;
     }
 
-    private static readonly Regex CompletedPathArgRx = new(
-        @"""(?:path|file_path|file|filename)""\s*:\s*""((?:\\.|[^""\\])+)""",
-        RegexOptions.Compiled);
+    public static string ExtractPartialArg(string raw) => ToolStreamArgHelper.ExtractPartialArg(raw);
 
-    private static bool TryExtractCompletedPathArg(string raw, out string path)
-    {
-        path = null;
-        if (string.IsNullOrEmpty(raw)) return false;
-        var m = CompletedPathArgRx.Match(raw);
-        if (!m.Success) return false;
-        try { path = JsonSerializer.Deserialize<string>($"\"{m.Groups[1].Value}\""); }
-        catch { path = m.Groups[1].Value; }
-        return !string.IsNullOrWhiteSpace(path);
-    }
+    public static string ApplyFinalToolPayloads(string md, ConcurrentDictionary<string, string> payloads) =>
+        ToolStreamArgHelper.ApplyFinalToolPayloads(md, payloads);
 
-    public static string ExtractPartialArg(string raw)
-    {
-        var m = PartialArgRx.Match(raw ?? "");
-        if (!m.Success) return "";
-        var v = m.Groups[1].Value;
-        try { v = JsonSerializer.Deserialize<string>($"\"{v}\"") ?? v; }
-        catch { v = v.Replace(@"\\", @"\").Replace(@"\""", "\""); }
-        return v.Length > 64 ? v[..61] + "..." : v;
-    }
+    public static string ExtractPartialContent(string raw, string key = "content") =>
+        ToolStreamArgHelper.ExtractPartialContent(raw, key);
 
-    public static string ApplyFinalToolPayloads(string md, ConcurrentDictionary<string, string> payloads)
-    {
-        if (string.IsNullOrEmpty(md) || payloads == null || payloads.IsEmpty) return md;
-        return Regex.Replace(md, @"```(?:tool|thought)\r?\n(\{[^\r\n]*\})\r?\n```", m =>
-        {
-            try
-            {
-                using var doc = JsonDocument.Parse(m.Groups[1].Value);
-                if (doc.RootElement.TryGetProperty("id", out var idEl) &&
-                    idEl.GetString() is { Length: > 0 } id &&
-                    payloads.TryGetValue(id, out var finalJson))
-                {
-                    var fence = m.Value.StartsWith("```thought", StringComparison.Ordinal) ? "thought" : "tool";
-                    return $"```{fence}\n{finalJson}\n```";
-                }
-            }
-            catch { }
-            return m.Value;
-        });
-    }
+    public static string SummarizeToolArg(ToolCall tc) => ToolStreamArgHelper.SummarizeToolArg(tc);
 
-    private static bool IsValidJsonObject(string raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return false;
-        try
-        {
-            using var doc = JsonDocument.Parse(raw);
-            return doc.RootElement.ValueKind == JsonValueKind.Object;
-        }
-        catch { return false; }
-    }
-
-    public static string ExtractPartialContent(string raw, string key = "content")
-    {
-        if (string.IsNullOrEmpty(raw)) return "";
-        var rx = key == "replacement" ? ReplacementFieldRx : ContentFieldRx;
-        var m = rx.Match(raw);
-        if (!m.Success) return "";
-        var start = m.Index + m.Length;
-        var sb = new StringBuilder(Math.Min(raw.Length - start, 4096));
-        for (var i = start; i < raw.Length; i++)
-        {
-            var ch = raw[i];
-            if (ch == '"') break;
-            if (ch != '\\') { sb.Append(ch); continue; }
-            if (i + 1 >= raw.Length) break; // Incomplete escape at end of streamed chunk.
-            var esc = raw[++i];
-            switch (esc)
-            {
-                case '"': sb.Append('"'); break;
-                case '\\': sb.Append('\\'); break;
-                case '/': sb.Append('/'); break;
-                case 'b': sb.Append('\b'); break;
-                case 'f': sb.Append('\f'); break;
-                case 'n': sb.Append('\n'); break;
-                case 'r': sb.Append('\r'); break;
-                case 't': sb.Append('\t'); break;
-                case 'u':
-                    if (i + 4 >= raw.Length) return sb.ToString();
-                    var hex = raw.Substring(i + 1, 4);
-                    if (int.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var code))
-                    {
-                        sb.Append((char)code);
-                        i += 4;
-                    }
-                    else sb.Append("\\u").Append(hex);
-                    break;
-                default: sb.Append(esc); break;
-            }
-        }
-        return sb.ToString();
-    }
-
-    private static readonly Regex ContentFieldRx = new(@"""(?:content|text)""\s*:\s*""", RegexOptions.Compiled);
-    private static readonly Regex ReplacementFieldRx = new(@"""(?:replacement|new_text|new_string|replace)""\s*:\s*""", RegexOptions.Compiled);
-
-    private static int CountLines(string s)
-    {
-        if (string.IsNullOrEmpty(s)) return 0;
-        var n = 1;
-        foreach (var ch in s) if (ch == '\n') n++;
-        return n;
-    }
-
-    private static string TrimTail(string s, int max)
-    {
-        if (string.IsNullOrEmpty(s) || s.Length <= max) return s ?? "";
-        var cut = s.Length - max;
-        var nl = s.IndexOf('\n', cut);
-        if (nl >= 0 && nl < s.Length - 1) cut = nl + 1;
-        return "... (earlier content hidden)\n" + s[cut..];
-    }
-
-    private static string FormatBytes(int chars) =>
-        chars >= 1024 ? $"{chars / 1024.0:0.0} KB" : $"{chars} B";
-
-    private static string EnsureValidJsonObject(string raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return "{}";
-        try
-        {
-            using var doc = JsonDocument.Parse(raw);
-            return doc.RootElement.ValueKind == JsonValueKind.Object ? raw : "{}";
-        }
-        catch { return "{}"; }
-    }
-
-    public static string SummarizeToolArg(ToolCall tc)
-    {
-        if (string.IsNullOrWhiteSpace(tc.Arguments)) return "";
-        try
-        {
-            using var doc = JsonDocument.Parse(tc.Arguments);
-            var r = doc.RootElement;
-            foreach (var key in new[] { "query", "url", "path", "file_path", "file", "filename", "source", "pattern", "command" })
-            {
-                if (r.TryGetProperty(key, out var el) && el.ValueKind == JsonValueKind.String && el.GetString() is { Length: > 0 } s)
-                    return s.Length > 80 ? s[..77] + "..." : s;
-            }
-        }
-        catch { /* Fall back to partial extraction for truncated JSON arguments. */ }
-        return ExtractPartialArg(tc.Arguments);
-    }
-
-    public static string SummarizeToolResult(ToolResult res)
-    {
-        if (string.IsNullOrWhiteSpace(res.Content)) return res.Ok ? "Done" : "Failed";
-        if (res.Name == "web_search" && res.Ok)
-        {
-            if (res.Content.StartsWith("No search results", StringComparison.OrdinalIgnoreCase)) return "No results";
-            var n = res.Content.Split('\n').Count(l => l.Length > 2 && char.IsDigit(l[0]) && l[1] == '.');
-            return n == 1 ? "1 result" : $"{n} results";
-        }
-        if (res.Name == "list_files" && res.Ok)
-        {
-            var lines = res.Content.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
-            if (lines.Length > 1)
-            {
-                var shown = string.Join(", ", lines.Take(3));
-                var extra = lines.Length > 3 ? $" (+{lines.Length - 3} more)" : "";
-                var summary = $"{shown}{extra} ({lines.Length} items)";
-                return summary.Length > 90 ? summary[..87] + "..." : summary;
-            }
-        }
-        var first = res.Content.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
-        return first.Length > 90 ? first[..87] + "..." : first;
-    }
+    public static string SummarizeToolResult(ToolResult res) => ToolStreamArgHelper.SummarizeToolResult(res);
 
     public string DrainVisibleDelta(bool finished)
     {
@@ -1022,37 +868,12 @@ public sealed class ChatStreamingController
                 text = job.Received.ToString(job.ShownLen, count);
             }
         }
-        // Hold back incomplete Markdown links [label](url... unless flushing a card or inside an open fence.
-        if (!finished && !flushedCard)
+        // Hold back incomplete inline Markdown formatting (or snap forward to emit a newly completed span atomically).
+        if (!finished && !flushedCard && App.Settings.HidePartialMarkdown)
         {
-            var combined = job.Shown.ToString() + text;
-            if (!IsInsideOpenFence(combined))
-            {
-                var linkOpen = combined.LastIndexOf("](", StringComparison.Ordinal);
-                if (linkOpen >= 0)
-                {
-                    var closeParen = combined.IndexOf(')', linkOpen + 2);
-                    var nextNl = combined.IndexOf('\n', linkOpen + 2);
-                    if (closeParen < 0 && nextNl < 0)
-                    {
-                        var labelOpen = combined.LastIndexOf('[', linkOpen);
-                        var shownLenNow = job.Shown.Length;
-                        if (labelOpen >= shownLenNow)
-                        {
-                            count = labelOpen - shownLenNow;
-                            if (count <= 0) return "";
-                            text = job.Received.ToString(job.ShownLen, count);
-                        }
-                        else
-                        {
-                            var holdAt = linkOpen - shownLenNow;
-                            if (holdAt <= 0) return "";
-                            count = holdAt;
-                            text = job.Received.ToString(job.ShownLen, count);
-                        }
-                    }
-                }
-            }
+            count = StreamingMarkdownSanitizer.ComputeSafeStreamingAdvance(job.Shown.ToString(), fullRem, count);
+            if (count <= 0) return "";
+            text = job.Received.ToString(job.ShownLen, count);
         }
         job.ShownLen += count;
         return text;
@@ -1065,25 +886,6 @@ public sealed class ChatStreamingController
         if (toolIdx >= 0 && (thoughtIdx < 0 || toolIdx <= thoughtIdx)) return (toolIdx, 8);
         if (thoughtIdx >= 0) return (thoughtIdx, 11);
         return (-1, 0);
-    }
-
-    private static bool IsInsideOpenFence(string text)
-    {
-        var inFence = false;
-        var pos = 0;
-        var len = text.Length;
-        while (pos < len)
-        {
-            var nl = text.IndexOf('\n', pos);
-            var lineEnd = nl < 0 ? len : (nl > pos && text[nl - 1] == '\r' ? nl - 1 : nl);
-            var s = pos;
-            while (s < lineEnd && text[s] is ' ' or '\t') s++;
-            if (lineEnd - s >= 3 && text[s] == '`' && text[s + 1] == '`' && text[s + 2] == '`')
-                inFence = !inFence;
-            if (nl < 0) break;
-            pos = nl + 1;
-        }
-        return inFence;
     }
 
     public void AppendVisibleText(string delta)

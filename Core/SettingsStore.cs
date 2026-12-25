@@ -66,6 +66,7 @@ public static class SettingsStore
         res.Temperature = Str(nameof(AppSettings.Temperature), res.Temperature);
         res.AutoTitles = Bool(nameof(AppSettings.AutoTitles), res.AutoTitles);
         res.TokenFade = Bool(nameof(AppSettings.TokenFade), res.TokenFade);
+        res.HidePartialMarkdown = Bool(nameof(AppSettings.HidePartialMarkdown), res.HidePartialMarkdown);
         res.SmoothScroll = Bool(nameof(AppSettings.SmoothScroll), res.SmoothScroll);
         res.EnableTools = Bool(nameof(AppSettings.EnableTools), res.EnableTools);
         res.AllowWebFetch = Bool(nameof(AppSettings.AllowWebFetch), res.AllowWebFetch);

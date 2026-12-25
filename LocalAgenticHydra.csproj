@@ -29,9 +29,15 @@
     <EmbeddedResource Include="scripts\puli_server.py" LogicalName="LocalAgenticHydra.Scripts.puli_server.py" />
     <EmbeddedResource Include="scripts\puli_cuda_kernels.py" LogicalName="LocalAgenticHydra.Scripts.puli_cuda_kernels.py" />
     <EmbeddedResource Include="scripts\puli_cuda_graph.py" LogicalName="LocalAgenticHydra.Scripts.puli_cuda_graph.py" />
+    <EmbeddedResource Include="scripts\puli_prefill.py" LogicalName="LocalAgenticHydra.Scripts.puli_prefill.py" />
+    <EmbeddedResource Include="scripts\puli_spec_lookup.py" LogicalName="LocalAgenticHydra.Scripts.puli_spec_lookup.py" />
+    <EmbeddedResource Include="scripts\puli_dflash2.py" LogicalName="LocalAgenticHydra.Scripts.puli_dflash2.py" />
     <Content Include="scripts\puli_server.py" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="scripts\puli_cuda_kernels.py" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="scripts\puli_cuda_graph.py" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="scripts\puli_prefill.py" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="scripts\puli_spec_lookup.py" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="scripts\puli_dflash2.py" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />

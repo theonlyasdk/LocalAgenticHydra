@@ -26,12 +26,17 @@ public sealed record PuliRuntimeStatus(
 public static class PuliLaunchHelper
 {
     public const string RepoId = "LoyalAI/Loyal-Puli-1.5-30B";
+    public const string DFlashRepoId = "ARRANCORE/DFlash2-Muse-Glimmer-1.5-30B-LowVRAM";
+    public const string DFlashFilename = "DFlash2-Muse-Glimmer-1.5-30B-LowVRAM-L3.gguf";
+    public const string DFlashSha256 = "e0642d7fee440b86a2426f4143ca257664e699ccbba25eae573be4aed22b649f";
     public const string PackFormat = "glimmer-ternary-v1";
     public const long MinDiskBytes = 12L * 1024 * 1024 * 1024;
     public const int MinVramMiB = 7500;
     public const string ServerScriptName = "puli_server.py";
     public static readonly string[] Strengths = ["low", "medium", "high", "xhigh"];
     public static readonly string[] TorchIndexes = ["auto", "cu130", "cu128"];
+    public static readonly string[] SpecModes = ["auto", "lookup", "dflash2", "off"];
+    public static readonly string[] KvDtypes = ["bf16", "q8"];
 
     private static readonly Regex CudaVerRx = new(@"CUDA Version:\s*(\d+)\.(\d+)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex PyListRx = new(@"^\s*-V:(\S+)\s+(.+\.exe)\s*$", RegexOptions.Multiline | RegexOptions.Compiled);
@@ -103,6 +108,16 @@ public static class PuliLaunchHelper
         foreach (var s in CandidateScratchDirs) candidates.Add(Path.Combine(s, "Puli1.5"));
 
         return candidates.FirstOrDefault(IsPuliPackDir) ?? "";
+    }
+
+    public static string FindDFlashPath(AppSettings cfg, string modelRoot = null)
+    {
+        var candidates = new List<string>();
+        if (!string.IsNullOrWhiteSpace(cfg?.PuliDFlashPath)) candidates.Add(cfg.PuliDFlashPath);
+        if (!string.IsNullOrWhiteSpace(modelRoot))
+            candidates.Add(Path.Combine(modelRoot, "DFlash2", DFlashFilename));
+        candidates.Add(Path.Combine(AppPaths.ModelsDir, "DFlash2", DFlashFilename));
+        return candidates.FirstOrDefault(File.Exists) ?? "";
     }
 
     public static string FindVenvPython(AppSettings cfg)
@@ -193,7 +208,11 @@ public static class PuliLaunchHelper
     {
         var strength = Strengths.Contains(cfg?.PuliStrength, StringComparer.OrdinalIgnoreCase)
             ? cfg!.PuliStrength.ToLowerInvariant() : "low";
-        var prefill = Math.Clamp(cfg?.PuliPrefill > 0 ? cfg.PuliPrefill : 128, 64, 8192);
+        var specMode = SpecModes.Contains(cfg?.PuliSpecMode, StringComparer.OrdinalIgnoreCase)
+            ? cfg!.PuliSpecMode.ToLowerInvariant() : "auto";
+        var kvDtype = KvDtypes.Contains(cfg?.PuliKvDtype, StringComparer.OrdinalIgnoreCase)
+            ? cfg!.PuliKvDtype.ToLowerInvariant() : "bf16";
+        var prefill = Math.Clamp(cfg?.PuliPrefill > 0 ? cfg.PuliPrefill : 1024, 64, 8192);
         var ctx = Math.Clamp(contextSize > 0 ? contextSize : (cfg?.PuliMaxContext > 0 ? cfg.PuliMaxContext : 8192), 512, 131072);
         var args = new List<string>
         {
@@ -204,8 +223,17 @@ public static class PuliLaunchHelper
             "--api-key", apiKey,
             "--max-context", ctx.ToString(),
             "--prefill", prefill.ToString(),
-            "--strength", strength
+            "--strength", strength,
+            "--spec-mode", specMode,
+            "--kv-dtype", kvDtype
         };
+        var dflashPath = FindDFlashPath(cfg);
+        if (!string.IsNullOrEmpty(dflashPath))
+        {
+            args.Add("--dflash-path");
+            args.Add(dflashPath);
+        }
+        if (cfg?.PuliPrefixCache == false) args.Add("--no-prefix-cache");
         if (cfg?.PuliVerifyChecksums == false) args.Add("--skip-verify");
         if (cfg?.PuliRecoverLoops == false) args.Add("--no-recover");
         if (cfg?.PuliSdpaFallback == false) args.Add("--no-sdpa-fallback");
