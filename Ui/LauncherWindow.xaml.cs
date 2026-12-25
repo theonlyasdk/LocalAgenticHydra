@@ -93,7 +93,8 @@ public partial class LauncherWindow : Window
             {
                 _metrics.Initialize();
                 var cli = OpenCodeLauncher.FindCli();
-                var noRt = App.Settings.ChatServer == "Local" && RuntimeResolver.Resolve(App.Settings).Executable == null;
+                var puliReady = PuliLaunchHelper.Inspect(App.Settings, App.ModelRoot, _metrics.NvidiaSmi).CanLaunch;
+                var noRt = App.Settings.ChatServer == "Local" && !puliReady && RuntimeResolver.Resolve(App.Settings).Executable == null;
                 Dispatcher.BeginInvoke(() =>
                 {
                     if (_closing) return;
@@ -147,7 +148,7 @@ public partial class LauncherWindow : Window
             if (!File.Exists(e.Path) && !active) ModelPicker.Items.RemoveAt(i);
             else known.Add(e.Path);
         }
-        foreach (var e in ModelLibrary.Scan(App.ModelRoot, App.TunedModelPath))
+        foreach (var e in ModelLibrary.Scan(App.ModelRoot, App.TunedModelPath, App.Settings))
             if (known.Add(e.Path)) ModelPicker.Items.Add(e);
 
         if (ModelPicker.SelectedItem == null && ModelPicker.Items.Count > 0) ModelPicker.SelectedIndex = 0;
@@ -167,12 +168,23 @@ public partial class LauncherWindow : Window
 
     public void SelectOrAddModel(string path)
     {
-        var fi = GgufValidator.Confirm(path);
-        var entry = PickerModels.FirstOrDefault(m => string.Equals(m.Path, fi.FullName, StringComparison.OrdinalIgnoreCase));
-        if (entry == null)
+        ModelEntry entry;
+        if (PuliLaunchHelper.IsPuliPackFile(path))
         {
-            entry = ModelEntry.FromFile(fi, App.ModelRoot, App.TunedModelPath);
-            ModelPicker.Items.Add(entry);
+            var dir = Path.GetDirectoryName(path)!;
+            entry = PickerModels.FirstOrDefault(m => string.Equals(m.Path, path, StringComparison.OrdinalIgnoreCase))
+                    ?? ModelEntry.FromPuliDir(dir, downloaded: ModelLibrary.IsInsideLibrary(App.ModelRoot, path));
+            if (!PickerModels.Contains(entry)) ModelPicker.Items.Add(entry);
+        }
+        else
+        {
+            var fi = GgufValidator.Confirm(path);
+            entry = PickerModels.FirstOrDefault(m => string.Equals(m.Path, fi.FullName, StringComparison.OrdinalIgnoreCase));
+            if (entry == null)
+            {
+                entry = ModelEntry.FromFile(fi, App.ModelRoot, App.TunedModelPath);
+                ModelPicker.Items.Add(entry);
+            }
         }
         UpdateLibrarySummary();
         ModelPicker.SelectedItem = entry;
@@ -201,7 +213,21 @@ public partial class LauncherWindow : Window
 
     public void StartSelectedModel(bool openClient = false)
     {
-        if (RuntimeResolver.Resolve(App.Settings).Executable == null && !PromptDownloadRuntime())
+        if (SelectedModel?.IsPuliPacked == true)
+        {
+            var st = PuliLaunchHelper.Inspect(App.Settings, App.ModelRoot, _metrics.NvidiaSmi);
+            if (!st.CanLaunch)
+            {
+                var dlg = new PuliSetupDialog(this, App.Settings, App.ModelRoot, _metrics.NvidiaSmi);
+                if (dlg.ShowDialog() != true || !dlg.Succeeded)
+                {
+                    Status.Text = "Loyal Puli 1.5 setup is required before starting this model.";
+                    return;
+                }
+                RefreshLibrary();
+            }
+        }
+        else if (RuntimeResolver.Resolve(App.Settings).Executable == null && !PromptDownloadRuntime())
             return;
         if (openClient)
         {
@@ -264,6 +290,14 @@ public partial class LauncherWindow : Window
     public void UpdateModelMemory()
     {
         if (SelectedModel == null) { ModelMemory.Text = "No model selected"; return; }
+        if (SelectedModel.IsPuliPacked)
+        {
+            var pb = PuliLaunchHelper.GetPackWeightBytes(SelectedModel.Path);
+            ModelMemory.Text = pb > 0
+                ? $"~{pb.Value / (double)(1L << 30):N1} GiB packed (~7.4 GiB peak VRAM)"
+                : "~7.0 GiB packed (~7.4 GiB peak VRAM)";
+            return;
+        }
         var fi = new FileInfo(SelectedModel.Path);
         var bytes = fi.Exists ? GgufValidator.GetWeightBytes(fi) : null;
         ModelMemory.Text = bytes >= 1L << 30 ? $"~{bytes.Value / (double)(1L << 30):N1} GiB for weights"
@@ -278,7 +312,8 @@ public partial class LauncherWindow : Window
     }
 
     public string SelectedBrandNoun() =>
-        RuntimeResolver.GetSelectedBrand(App.Settings, SelectedModel) == "BasinKV" ? "BasinKV" : "llama-server";
+        SelectedModel?.IsPuliPacked == true ? "Puli 1.5 CUDA"
+        : RuntimeResolver.GetSelectedBrand(App.Settings, SelectedModel) == "BasinKV" ? "BasinKV" : "llama-server";
 
     public void SetStatus(string msg) => Status.Text = msg;
     public void AnimateLeft(double target) => WindowBounds.SetAnimatedValue(this, LeftProperty, target, true);
@@ -301,6 +336,7 @@ public partial class LauncherWindow : Window
         [
             new() { Label = "Open chat", Run = c => Menus.InvokeButton(c.Control, "OpenChat") },
             new() { Label = "NVFP4 & NVIDIA Helper...", Run = _ => OpenNvfp4Helper() },
+            new() { Label = "Loyal Puli 1.5 Setup...", Run = _ => OpenPuliSetup() },
             new() { Label = "Open models folder", Run = c => Menus.InvokeButton(c.Control, "ModelsFolder") },
             new() { Label = "View server log", Enable = _ => LogButton.IsEnabled, Run = c => Menus.InvokeButton(c.Control, "LogButton") },
             new() { Label = "Copy local API URL", Enable = _ => _srv.Ready, Run = c => Menus.InvokeButton(c.Control, "CopyApiUrl") }
@@ -323,13 +359,18 @@ public partial class LauncherWindow : Window
         var last = App.Settings.LastModelPath;
         var (scanned, restored) = await Task.Run(() =>
         {
-            var list = ModelLibrary.Scan(modelRoot, tuned);
+            var list = ModelLibrary.Scan(modelRoot, tuned, App.Settings);
             ModelEntry extra = null;
             if (!string.IsNullOrEmpty(last) &&
                 !list.Any(m => string.Equals(m.Path, last, StringComparison.OrdinalIgnoreCase)) &&
                 File.Exists(last))
             {
-                try { extra = ModelEntry.FromFile(GgufValidator.Confirm(last), modelRoot, tuned); }
+                try
+                {
+                    extra = PuliLaunchHelper.IsPuliPackFile(last)
+                        ? ModelEntry.FromPuliDir(Path.GetDirectoryName(last)!, ModelLibrary.IsInsideLibrary(modelRoot, last))
+                        : ModelEntry.FromFile(GgufValidator.Confirm(last), modelRoot, tuned);
+                }
                 catch (Exception ex) { AppPaths.Log($"Could not restore last model: {ex.Message}", "Warning"); }
             }
             return (list, extra);
@@ -502,7 +543,11 @@ public partial class LauncherWindow : Window
 
     private void Browse_OnClick(object sender, RoutedEventArgs e)
     {
-        var dlg = new Microsoft.Win32.OpenFileDialog { Title = "Choose a GGUF model", Filter = "GGUF models (*.gguf)|*.gguf" };
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Choose a GGUF model or Puli 1.5 pack.json",
+            Filter = "Supported models (*.gguf;pack.json)|*.gguf;pack.json|GGUF models (*.gguf)|*.gguf|Loyal Puli 1.5 pack (pack.json)|pack.json"
+        };
         if (dlg.ShowDialog(this) != true) return;
         try { SelectOrAddModel(dlg.FileName); }
         catch (Exception ex) { Status.Text = ex.Message; }
@@ -542,6 +587,7 @@ public partial class LauncherWindow : Window
     }
 
     private void Nvfp4_OnClick(object sender, RoutedEventArgs e) => OpenNvfp4Helper(SelectedModel?.Path);
+    private void Puli_OnClick(object sender, RoutedEventArgs e) => OpenPuliSetup();
 
     private void OpenNvfp4Helper(string modelPath = null)
     {
@@ -555,6 +601,21 @@ public partial class LauncherWindow : Window
             },
             query => new DownloaderWindow(this, this, query).ShowDialog());
         dlg.ShowDialog();
+    }
+
+    private void OpenPuliSetup()
+    {
+        var dlg = new PuliSetupDialog(this, App.Settings, App.ModelRoot, _metrics.NvidiaSmi);
+        if (dlg.ShowDialog() == true && dlg.Succeeded)
+        {
+            RefreshLibrary();
+            if (dlg.Result != null)
+            {
+                var pack = Path.Combine(dlg.Result.ModelDir, "pack.json");
+                if (File.Exists(pack)) SelectOrAddModel(pack);
+            }
+            Status.Text = "Loyal Puli 1.5 CUDA setup complete.";
+        }
     }
 
     private void Settings_OnClick(object sender, RoutedEventArgs e)

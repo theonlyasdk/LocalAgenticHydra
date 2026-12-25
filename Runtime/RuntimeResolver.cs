@@ -94,6 +94,7 @@ public static class RuntimeResolver
     public static string GetSelectedBrand(AppSettings cfg, ModelEntry sel)
     {
         if (sel == null) return "llama.cpp";
+        if (sel.IsPuliPacked) return "Puli 1.5 CUDA";
         var rt = Resolve(cfg);
         if (rt.Executable == null) return "llama.cpp";
         return GetBrand(rt.Executable.FullName, sel.Path, rt.Device, !string.IsNullOrEmpty(sel.Mmproj));

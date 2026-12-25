@@ -30,6 +30,7 @@ public partial class SettingsWindow : Window
     private readonly AppSettings _orig;
     private readonly FileInfo _detected;
     private readonly Dictionary<string, ChatTurn> _samples;
+    private PuliSettingsController _puli;
 
     private CancellationTokenSource _cts;
     private bool _closing;
@@ -57,6 +58,10 @@ public partial class SettingsWindow : Window
         MaxWidth = Math.Max(MinWidth, work.Width);
 
         PopulateControls();
+        _puli = new PuliSettingsController(
+            this, _launcher, PuliStrength, PuliTorchIndex, PuliMaxContext, PuliPrefill,
+            PuliModelDir, PuliPythonPath, PuliVerifyChecksums, PuliRecoverLoops, PuliSdpaFallback, PuliSummary);
+        _puli.Populate(_orig);
         AttachHandlers();
         RefreshManagedModels();
         UpdateUi();
@@ -559,6 +564,10 @@ public partial class SettingsWindow : Window
         catch (Exception ex) { SettingsStatus.Text = ex.Message; }
     }
 
+    private void OpenPuliSetup_OnClick(object sender, RoutedEventArgs e) => _puli.OpenSetup();
+    private void BrowsePuliModel_OnClick(object sender, RoutedEventArgs e) => _puli.BrowseModelDir();
+    private void BrowsePuliPython_OnClick(object sender, RoutedEventArgs e) => _puli.BrowsePython();
+
     private void Save_OnClick(object sender, RoutedEventArgs e)
     {
         try
@@ -612,6 +621,7 @@ public partial class SettingsWindow : Window
             next.SmoothScroll = SmoothScroll.IsChecked == true;
             next.DefaultLan = DefaultLan.IsChecked == true;
             next.ModelRoot = _modelRoot != App.ModelRoot ? _modelRoot : _orig.ModelRoot;
+            _puli.ApplyTo(next);
 
             SettingsStore.Save(next);
             App.Settings = next;

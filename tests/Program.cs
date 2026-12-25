@@ -734,6 +734,93 @@ internal static class Program
             mq.Clear("c3");
             Eq(0, mq.Count("c3"));
         });
+
+        Console.WriteLine("Loyal Puli 1.5 integration");
+        Test("clones Puli custom settings cleanly", () =>
+        {
+            var src = new AppSettings
+            {
+                PuliModelDir = @"C:\models\Puli1.5",
+                PuliPythonPath = @"C:\venv\Scripts\python.exe",
+                PuliStrength = "high",
+                PuliPrefill = 512,
+                PuliMaxContext = 16384,
+                PuliVerifyChecksums = false,
+                PuliRecoverLoops = false,
+                PuliSdpaFallback = true,
+                PuliTorchIndex = "cu128"
+            };
+            var clone = src.Clone();
+            Eq(src.PuliModelDir, clone.PuliModelDir);
+            Eq(src.PuliPythonPath, clone.PuliPythonPath);
+            Eq("high", clone.PuliStrength);
+            Eq(512, clone.PuliPrefill);
+            Eq(16384, clone.PuliMaxContext);
+            Eq(false, clone.PuliVerifyChecksums);
+            Eq(false, clone.PuliRecoverLoops);
+            Eq(true, clone.PuliSdpaFallback);
+            Eq("cu128", clone.PuliTorchIndex);
+        });
+        Test("detects valid Puli packed directory and builds ModelEntry", () =>
+        {
+            var pdir = Path.Combine(_temp, "PuliPack");
+            Directory.CreateDirectory(pdir);
+            File.WriteAllText(Path.Combine(pdir, "pack.json"), """{"format":"glimmer-ternary-v1"}""");
+            File.WriteAllText(Path.Combine(pdir, "chat.py"), "");
+            File.WriteAllText(Path.Combine(pdir, "SHA256SUMS"), "");
+            File.WriteAllBytes(Path.Combine(pdir, "layer-00.st"), new byte[64]);
+            True(PuliLaunchHelper.IsPuliPackDir(pdir));
+            True(PuliLaunchHelper.IsPuliPackFile(Path.Combine(pdir, "pack.json")));
+            Eq(64L, PuliLaunchHelper.GetPackWeightBytes(pdir));
+            var entry = ModelEntry.FromPuliDir(pdir);
+            True(entry.IsPuliPacked);
+            Eq("loyal-puli-1.5-30b", entry.Id);
+            Eq("Puli 1.5 CUDA", RuntimeResolver.GetSelectedBrand(new AppSettings(), entry));
+        });
+        Test("builds Puli server arguments with custom settings", () =>
+        {
+            var cfg = new AppSettings
+            {
+                PuliStrength = "medium",
+                PuliPrefill = 2048,
+                PuliMaxContext = 16384,
+                PuliVerifyChecksums = false,
+                PuliRecoverLoops = false,
+                PuliSdpaFallback = false
+            };
+            var args = PuliLaunchHelper.BuildServerArgs(cfg, @"C:\Puli1.5", "127.0.0.1", 9123, "secret", 16384);
+            True(args.Contains("--strength") && args.Contains("medium"));
+            True(args.Contains("--prefill") && args.Contains("2048"));
+            True(args.Contains("--max-context") && args.Contains("16384"));
+            True(args.Contains("--skip-verify"));
+            True(args.Contains("--no-recover"));
+            True(args.Contains("--no-sdpa-fallback"));
+        });
+        Test("formats actionable Puli exit errors", () =>
+        {
+            True(PuliLaunchHelper.FormatExitError(1, "torch.cuda.OutOfMemoryError: CUDA out of memory", "Puli").Contains("GPU memory"));
+            True(PuliLaunchHelper.FormatExitError(1, "ValueError: Checksum failed for layer-00.st", "Puli").Contains("SHA-256"));
+            True(PuliLaunchHelper.FormatExitError(1, "RuntimeError: USE_FLASH_ATTENTION was not enabled", "Puli").Contains("SDPA fallback"));
+            True(PuliLaunchHelper.FormatExitError(1, "ModuleNotFoundError: No module named 'triton'", "Puli").Contains("Auto-Setup"));
+        });
+        Test("resolves PyTorch CUDA wheel index by driver version", () =>
+        {
+            Eq("cu130", PuliLaunchHelper.ResolveTorchIndex("auto", 13));
+            Eq("cu128", PuliLaunchHelper.ResolveTorchIndex("auto", 12));
+            Eq("cu128", PuliLaunchHelper.ResolveTorchIndex("cu128", 13));
+        });
+        Test("writes Puli server script cleanly", () =>
+        {
+            var script = Path.Combine(_temp, "puli_server.py");
+            PuliServerScript.WriteScript(script);
+            True(File.Exists(script));
+            var src = File.ReadAllText(script);
+            True(src.Contains("/v1/chat/completions"));
+            True(src.Contains("_sdpa_flash_fallback"));
+            True(src.Contains("ChannelStreamParser"));
+            True(src.Contains("parse_atem_calls"));
+            True(src.Contains("stream_generate"));
+        });
     }
 
     private static void Test(string name, Action body)

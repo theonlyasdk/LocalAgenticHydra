@@ -17,6 +17,25 @@ public sealed class ModelEntry
     public string Mmproj { get; init; } = "";
     public bool TunedGemma { get; init; }
     public bool Downloaded { get; init; }
+    public bool IsPuliPacked { get; init; }
+
+    public static ModelEntry FromPuliDir(string dir, bool downloaded = false)
+    {
+        var fullDir = System.IO.Path.GetFullPath(dir);
+        var packPath = System.IO.Path.Combine(fullDir, "pack.json");
+        return new ModelEntry
+        {
+            Path = packPath,
+            Name = "Loyal Puli 1.5 30B / Ternary CUDA",
+            Id = "loyal-puli-1.5-30b",
+            Context = 8192,
+            NativeContext = 131072,
+            Architecture = "muse_glimmer",
+            Quant = "glimmer-ternary-v1",
+            IsPuliPacked = true,
+            Downloaded = downloaded
+        };
+    }
 
     public static ModelEntry FromFile(FileInfo file, string modelRoot, string tunedPath)
     {

@@ -40,7 +40,12 @@ public sealed class ServerManager : IDisposable
     public void Start(AppSettings cfg, ModelEntry model, Dictionary<string, object> opts, bool forceStandard, bool lan, string nvidiaSmi)
     {
         if (model == null || !File.Exists(model.Path))
-            throw new InvalidOperationException("Select an existing GGUF model.");
+            throw new InvalidOperationException("Select an existing model.");
+        if (model.IsPuliPacked)
+        {
+            StartPuli(cfg, model, opts, lan, nvidiaSmi);
+            return;
+        }
         GgufValidator.Confirm(model.Path);
 
         ActiveModel = model;
@@ -147,11 +152,59 @@ public sealed class ServerManager : IDisposable
             "--flash-attn", "on", "--jinja"
         ]);
 
-        var errStream = new FileStream(LogPath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite);
-        var outStream = new FileStream(outPath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite);
-        var psi = new ProcessStartInfo(rt.Executable.FullName, ProcessArgs.Join(args))
+        LaunchProcess(rt.Executable.FullName, args, rt.Executable.DirectoryName!, LogPath, outPath);
+        _deadline = DateTime.UtcNow.AddMinutes(5);
+        var mm = string.IsNullOrEmpty(model.Mmproj) ? "" : " with vision projector";
+        AppPaths.Log($"Started llama-server for '{model.Name}' on port {Port} ({GpuProfile} mode, {parallel} slot(s){mm}).");
+    }
+
+    private void StartPuli(AppSettings cfg, ModelEntry model, Dictionary<string, object> opts, bool lan, string nvidiaSmi)
+    {
+        var modelDir = Path.GetDirectoryName(model.Path) ?? "";
+        if (!PuliLaunchHelper.IsPuliPackDir(modelDir))
+            throw new InvalidOperationException("The selected folder is not a complete Loyal Puli 1.5 packed model (missing pack.json, chat.py, or SHA256SUMS).");
+        var st = PuliLaunchHelper.Inspect(cfg, Path.GetDirectoryName(modelDir), nvidiaSmi);
+        if (!st.HasNvidiaGpu)
+            throw new InvalidOperationException("No NVIDIA GPU detected. Loyal Puli 1.5 packed CUDA requires an NVIDIA GPU.");
+        if (string.IsNullOrEmpty(st.VenvPython) || !File.Exists(st.VenvPython))
+            throw new InvalidOperationException("Puli 1.5 CUDA Python environment is not set up. Run Settings → Puli 1.5 → Auto-Setup.");
+
+        PuliServerScript.WriteScript();
+        ActiveModel = model;
+        ActiveSettings = opts ?? new();
+        var reqCtx = ActiveSettings.TryGetValue("ContextSize", out var cVal) ? Convert.ToInt32(cVal) : (cfg?.PuliMaxContext ?? 8192);
+        ActiveContext = Math.Clamp(reqCtx, 512, 131072);
+        ReportedContext = null;
+        RuntimeBrand = "Puli 1.5 CUDA";
+        GpuProfile = "puli-cuda";
+        LanEnabled = lan;
+
+        var bind = lan ? IPAddress.Any : IPAddress.Loopback;
+        using (var listener = new TcpListener(bind, 0))
         {
-            WorkingDirectory = rt.Executable.DirectoryName!,
+            listener.Start();
+            Port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        }
+        Url = $"http://127.0.0.1:{Port}";
+        ApiKey = Guid.NewGuid().ToString("N");
+        var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss-fff");
+        Directory.CreateDirectory(AppPaths.LogsDir);
+        LogPath = Path.Combine(AppPaths.LogsDir, $"puli-{stamp}.log");
+        var outPath = Path.Combine(AppPaths.LogsDir, $"puli-{stamp}.stdout.log");
+
+        var args = PuliLaunchHelper.BuildServerArgs(cfg, modelDir, bind.ToString(), Port, ApiKey, ActiveContext);
+        LaunchProcess(st.VenvPython, args, PuliLaunchHelper.RuntimeDir, LogPath, outPath);
+        _deadline = DateTime.UtcNow.AddMinutes(6);
+        AppPaths.Log($"Started Puli 1.5 CUDA server for '{model.Name}' on port {Port} (ctx={ActiveContext}, strength={cfg?.PuliStrength ?? "low"}).");
+    }
+
+    private void LaunchProcess(string exe, List<string> args, string workDir, string logPath, string outPath)
+    {
+        var errStream = new FileStream(logPath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite);
+        var outStream = new FileStream(outPath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite);
+        var psi = new ProcessStartInfo(exe, ProcessArgs.Join(args))
+        {
+            WorkingDirectory = workDir,
             CreateNoWindow = true,
             UseShellExecute = false,
             RedirectStandardError = true,
@@ -161,38 +214,20 @@ public sealed class ServerManager : IDisposable
         proc.ErrorDataReceived += (_, e) =>
         {
             if (e.Data == null) return;
-            lock (errStream)
-            {
-                var b = System.Text.Encoding.UTF8.GetBytes(e.Data + Environment.NewLine);
-                errStream.Write(b, 0, b.Length);
-                errStream.Flush();
-            }
+            lock (errStream) { var b = System.Text.Encoding.UTF8.GetBytes(e.Data + Environment.NewLine); errStream.Write(b, 0, b.Length); errStream.Flush(); }
         };
         proc.OutputDataReceived += (_, e) =>
         {
             if (e.Data == null) return;
-            lock (outStream)
-            {
-                var b = System.Text.Encoding.UTF8.GetBytes(e.Data + Environment.NewLine);
-                outStream.Write(b, 0, b.Length);
-                outStream.Flush();
-            }
+            lock (outStream) { var b = System.Text.Encoding.UTF8.GetBytes(e.Data + Environment.NewLine); outStream.Write(b, 0, b.Length); outStream.Flush(); }
         };
-        proc.Exited += (_, _) =>
-        {
-            lock (errStream) errStream.Dispose();
-            lock (outStream) outStream.Dispose();
-        };
+        proc.Exited += (_, _) => { lock (errStream) errStream.Dispose(); lock (outStream) outStream.Dispose(); };
         proc.EnableRaisingEvents = true;
         proc.Start();
         proc.BeginErrorReadLine();
         proc.BeginOutputReadLine();
-
         Server = proc;
         _job.Attach(proc);
-        _deadline = DateTime.UtcNow.AddMinutes(5);
-        var mm = string.IsNullOrEmpty(model.Mmproj) ? "" : " with vision projector";
-        AppPaths.Log($"Started llama-server for '{model.Name}' on port {Port} ({GpuProfile} mode, {parallel} slot(s){mm}).");
     }
 
     public async Task<bool> CheckReadyAsync()
@@ -206,7 +241,9 @@ public sealed class ServerManager : IDisposable
                 var lines = ReadTail(LogPath, 8);
                 tail = string.Join(Environment.NewLine, lines);
             }
-            throw new InvalidOperationException(FormatExitError(Server.ExitCode, tail, ActiveModel?.Name ?? "This model"));
+            throw new InvalidOperationException(ActiveModel?.IsPuliPacked == true
+                ? PuliLaunchHelper.FormatExitError(Server.ExitCode, tail, ActiveModel.Name)
+                : FormatExitError(Server.ExitCode, tail, ActiveModel?.Name ?? "This model"));
         }
         if (DateTime.UtcNow >= _deadline)
             throw new TimeoutException("The model timed out during loading. See the server log.");

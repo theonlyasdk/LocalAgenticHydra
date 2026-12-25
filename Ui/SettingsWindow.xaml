@@ -221,6 +221,49 @@
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>
+            <TabItem Header="_Puli 1.5">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <TextBlock Text="Custom settings for Loyal Puli 1.5 packed ternary CUDA inference (~7.4 GiB peak VRAM)."
+                                   Foreground="#AFC6DF" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                        <UniformGrid Columns="2">
+                            <StackPanel Margin="0,0,8,10">
+                                <TextBlock Text="Reasoning strength" Style="{StaticResource SettingLabel}"/>
+                                <ComboBox x:Name="PuliStrength" Style="{DynamicResource DarkDropdown}" AutomationProperties.Name="Puli reasoning strength"/>
+                            </StackPanel>
+                            <StackPanel Margin="8,0,0,10">
+                                <TextBlock Text="PyTorch CUDA wheel" Style="{StaticResource SettingLabel}"/>
+                                <ComboBox x:Name="PuliTorchIndex" Style="{DynamicResource DarkDropdown}" AutomationProperties.Name="Puli PyTorch CUDA wheel"/>
+                            </StackPanel>
+                            <StackPanel Margin="0,0,8,10">
+                                <TextBlock Text="Max context tokens" Style="{StaticResource SettingLabel}"/>
+                                <TextBox x:Name="PuliMaxContext" Height="34" AutomationProperties.Name="Puli max context tokens"/>
+                            </StackPanel>
+                            <StackPanel Margin="8,0,0,10">
+                                <TextBlock Text="Prefill chunk size" Style="{StaticResource SettingLabel}"/>
+                                <TextBox x:Name="PuliPrefill" Height="34" AutomationProperties.Name="Puli prefill chunk size"/>
+                            </StackPanel>
+                        </UniformGrid>
+                        <CheckBox x:Name="PuliVerifyChecksums" Content="Verify SHA256SUMS checksums on load" Margin="0,2,0,6"/>
+                        <CheckBox x:Name="PuliRecoverLoops" Content="Enable repetition loop recovery" Margin="0,0,0,6"/>
+                        <CheckBox x:Name="PuliSdpaFallback" Content="Enable Windows SDPA fallback (when FlashAttention is unavailable)" Margin="0,0,0,12"/>
+                        <TextBlock Text="Packed model folder (optional override)" Style="{StaticResource SettingLabel}"/>
+                        <DockPanel Margin="0,0,0,10">
+                            <Button x:Name="BrowsePuliModel" Content="Browse..." DockPanel.Dock="Right" Width="90" Margin="8,0,0,0" Style="{StaticResource SettingAction}" Click="BrowsePuliModel_OnClick"/>
+                            <TextBox x:Name="PuliModelDir" Height="34" Tag="Auto-detect" AutomationProperties.Name="Puli model folder"/>
+                        </DockPanel>
+                        <TextBlock Text="Python venv executable (optional override)" Style="{StaticResource SettingLabel}"/>
+                        <DockPanel Margin="0,0,0,10">
+                            <Button x:Name="BrowsePuliPython" Content="Browse..." DockPanel.Dock="Right" Width="90" Margin="8,0,0,0" Style="{StaticResource SettingAction}" Click="BrowsePuliPython_OnClick"/>
+                            <TextBox x:Name="PuliPythonPath" Height="34" Tag="Auto-detect" AutomationProperties.Name="Puli Python path"/>
+                        </DockPanel>
+                        <DockPanel Margin="0,4,0,0">
+                            <Button x:Name="OpenPuliSetup" Content="Auto-Setup / Repair" DockPanel.Dock="Right" Width="154" Style="{StaticResource SettingAction}" Margin="8,0,0,0" Click="OpenPuliSetup_OnClick"/>
+                            <TextBlock x:Name="PuliSummary" Foreground="#AFC6DF" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                        </DockPanel>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
             <TabItem Header="_Models">
                 <Grid>
                     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>

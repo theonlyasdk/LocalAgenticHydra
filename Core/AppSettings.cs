@@ -47,6 +47,15 @@ public sealed class AppSettings
     public string DefaultBatch { get; set; } = "";
     public string DefaultHeadroom { get; set; } = "";
     public bool DefaultLan { get; set; }
+    public string PuliModelDir { get; set; } = "";
+    public string PuliPythonPath { get; set; } = "";
+    public string PuliStrength { get; set; } = "low";
+    public int PuliPrefill { get; set; } = 128;
+    public int PuliMaxContext { get; set; } = 8192;
+    public bool PuliVerifyChecksums { get; set; } = true;
+    public bool PuliRecoverLoops { get; set; } = true;
+    public bool PuliSdpaFallback { get; set; } = true;
+    public string PuliTorchIndex { get; set; } = "auto";
 
     public AppSettings Clone() => new()
     {
@@ -93,6 +102,15 @@ public sealed class AppSettings
         DefaultThreads = DefaultThreads,
         DefaultBatch = DefaultBatch,
         DefaultHeadroom = DefaultHeadroom,
-        DefaultLan = DefaultLan
+        DefaultLan = DefaultLan,
+        PuliModelDir = PuliModelDir,
+        PuliPythonPath = PuliPythonPath,
+        PuliStrength = PuliStrength,
+        PuliPrefill = PuliPrefill,
+        PuliMaxContext = PuliMaxContext,
+        PuliVerifyChecksums = PuliVerifyChecksums,
+        PuliRecoverLoops = PuliRecoverLoops,
+        PuliSdpaFallback = PuliSdpaFallback,
+        PuliTorchIndex = PuliTorchIndex
     };
 }

@@ -220,15 +220,17 @@
                 </Grid>
                 <Grid Margin="0,12,0,0">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition Width="72"/><ColumnDefinition Width="8"/><ColumnDefinition Width="68"/>
+                        <ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition Width="62"/><ColumnDefinition Width="8"/><ColumnDefinition Width="56"/><ColumnDefinition Width="8"/><ColumnDefinition Width="56"/>
                     </Grid.ColumnDefinitions>
-                    <Button x:Name="LogButton" Content="View server log" Background="#202B39" Foreground="#DFE9F6"
+                    <Button x:Name="LogButton" Content="Server log" Background="#202B39" Foreground="#DFE9F6"
                             Height="34" FontSize="13" IsEnabled="False" ToolTip="Open the last server log to check startup or memory errors." Click="Log_OnClick"/>
-                    <Button x:Name="CopyApiUrl" Grid.Column="2" Content="Copy local API URL" Background="#202B39" Foreground="#DFE9F6"
+                    <Button x:Name="CopyApiUrl" Grid.Column="2" Content="Copy API URL" Background="#202B39" Foreground="#DFE9F6"
                             Height="34" FontSize="13" IsEnabled="False" ToolTip="Copy the API base URL for clients on this PC." Click="CopyApiUrl_OnClick"/>
                     <Button x:Name="Nvfp4Button" Grid.Column="4" Content="NVFP4" Background="#202B39" Foreground="#DFE9F6"
                             Height="34" FontSize="13" ToolTip="Check, install CUDA, or convert models to NVFP4." Click="Nvfp4_OnClick"/>
-                    <Button x:Name="AboutButton" Grid.Column="6" Content="About" Background="#202B39" Foreground="#DFE9F6"
+                    <Button x:Name="PuliButton" Grid.Column="6" Content="Puli" Background="#202B39" Foreground="#DFE9F6"
+                            Height="34" FontSize="13" ToolTip="Set up, repair, or inspect Loyal Puli 1.5 packed CUDA." Click="Puli_OnClick"/>
+                    <Button x:Name="AboutButton" Grid.Column="8" Content="About" Background="#202B39" Foreground="#DFE9F6"
                             Height="34" FontSize="13" ToolTip="Show launcher information and credits." Click="About_OnClick"/>
                 </Grid>
             </StackPanel>

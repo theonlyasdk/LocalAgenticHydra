@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using LocalAgenticHydra.Core;
 using LocalAgenticHydra.Gguf;
+using LocalAgenticHydra.Runtime;
 using Microsoft.VisualBasic.FileIO;
 
 namespace LocalAgenticHydra.Hub;
@@ -27,16 +28,34 @@ public static class ModelLibrary
         return true;
     }
 
-    public static List<ModelEntry> Scan(string modelRoot, string tunedPath)
+    public static List<ModelEntry> Scan(string modelRoot, string tunedPath, AppSettings cfg = null)
     {
-        if (!Directory.Exists(modelRoot)) return new();
-        return Directory.EnumerateFiles(modelRoot, "*.gguf", System.IO.SearchOption.AllDirectories)
-            .Where(f => !GgufValidator.AuxiliaryPattern.IsMatch(Path.GetFileName(f)) &&
-                        !GgufValidator.ExcludedDirPattern.IsMatch(f))
-            .Select(f => ModelEntry.FromFile(new FileInfo(f), modelRoot, tunedPath))
-            .OrderByDescending(e => e.TunedGemma)
-            .ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        var list = new List<ModelEntry>();
+        if (Directory.Exists(modelRoot))
+        {
+            list.AddRange(Directory.EnumerateFiles(modelRoot, "*.gguf", System.IO.SearchOption.AllDirectories)
+                .Where(f => !GgufValidator.AuxiliaryPattern.IsMatch(Path.GetFileName(f)) &&
+                            !GgufValidator.ExcludedDirPattern.IsMatch(f))
+                .Select(f => ModelEntry.FromFile(new FileInfo(f), modelRoot, tunedPath))
+                .OrderByDescending(e => e.TunedGemma)
+                .ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase));
+
+            foreach (var pack in Directory.EnumerateFiles(modelRoot, "pack.json", System.IO.SearchOption.AllDirectories))
+            {
+                var dir = Path.GetDirectoryName(pack);
+                if (dir != null && PuliLaunchHelper.IsPuliPackDir(dir))
+                    list.Add(ModelEntry.FromPuliDir(dir, downloaded: true));
+            }
+        }
+
+        var extraPuli = PuliLaunchHelper.FindModelDir(cfg, modelRoot);
+        if (!string.IsNullOrEmpty(extraPuli))
+        {
+            var packPath = Path.Combine(extraPuli, "pack.json");
+            if (!list.Any(e => string.Equals(e.Path, packPath, StringComparison.OrdinalIgnoreCase)))
+                list.Insert(0, ModelEntry.FromPuliDir(extraPuli, downloaded: false));
+        }
+        return list;
     }
 
     public static HubDownloadRecord ReadDownloadRecord(string modelRoot, ModelEntry entry)
